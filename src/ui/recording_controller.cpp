@@ -1117,8 +1117,7 @@ static std::string DescribeFfmpegExit(int code) {
 static void LogFfmpegDeathDetails(void *ff, const std::string &what) {
     const int code = hr_ff_exit_code(ff);
     std::string msg = what + " - ffmpeg exit code " + std::to_string(code);
-    const std::string hint = DescribeFfmpegExit(code);
-    if (!hint.empty()) msg += " - " + hint;
+    std::string hint = DescribeFfmpegExit(code);
     char buf[4096] = {};
     const int n = hr_ff_read_log_tail(ff, buf, (int)sizeof(buf));
     if (n > 0) {
@@ -1133,6 +1132,23 @@ static void LogFfmpegDeathDetails(void *ff, const std::string &what) {
             if (nl == std::string::npos) break;
             from = nl + 1;
         }
+        // The exit code is only a guess (-2 prints as ENOENT even when NVENC failed to open), so when
+        // ffmpeg's own stderr names a cause, that line is reported as the cause and replaces the hint.
+        static const char *const kCauseMarkers[] = {
+            "OpenEncodeSessionEx failed", "Driver does not support the required nvenc API version",
+            "Cannot load nv", "No capable devices found", "InitializeEncoder failed",
+            "Error while opening encoder", "Could not open encoder", "Error initializing output stream"
+        };
+        std::string cause;
+        for (const std::string &ln : lines) {
+            for (const char *m : kCauseMarkers) {
+                if (ln.find(m) == std::string::npos) continue;
+                if (!cause.empty()) cause += " | ";
+                cause += ln;
+                break;
+            }
+        }
+        if (!cause.empty()) { msg += "; cause from ffmpeg: " + cause; hint.clear(); }
         const size_t keep = 10;
         const size_t first = lines.size() > keep ? lines.size() - keep : 0;
         msg += "; last ffmpeg output (logs\\ffmpeg_ddagrab.log): ";
@@ -1141,6 +1157,7 @@ static void LogFfmpegDeathDetails(void *ff, const std::string &what) {
             msg += lines[i];
         }
     }
+    if (!hint.empty()) msg += " - " + hint;
     HrLog::Error(msg);
 }
 
