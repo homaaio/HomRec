@@ -2,6 +2,24 @@ welcome to changelog :D
 
 [Version 3.1.5] - 2026-11-28
 
+### Changed
+- **ddagrab failure log:** when the ddagrab ffmpeg dies, `homrec.log` now prints the line(s) from ffmpeg's own stderr that
+  name the cause (e.g. `OpenEncodeSessionEx failed`) as `cause from ffmpeg: ...`. The generic hint chosen from the exit
+  code (for -2 it said "ENOENT: create the output folder / check ffmpeg.exe") is only printed when no such line is found,
+  because the exit code alone proved misleading when NVENC failed to open. The list of recognised lines is a guess from
+  ffmpeg's usual NVENC messages; not yet built, not yet tried against a real failing log.
+- **gpu_convert log:** when `gpu_convert` is ON but the GPU colour-conversion path is not used, the capture log now says
+  why, once per recording (`GPU colour conversion is ON in settings but not used: ...`): window capture, an overlay that
+  needs the BGRA frame, a software encoder (I420), or an unusable capture/encode size. Log line only; the behaviour is
+  unchanged. Not yet built or tested; it is not known yet whether it explains the 0 "GPU NV12 frames" seen in the stats.
+- **Load test (`tools/perf_test.py`, `tools/perf_sample.ps1`):** `run.json` now records `fps` (target_fps from the .hrc) and
+  `pipeline` (`ddagrab`, `fallback`, `mixed` or `unknown`, read from the homrec log). `summary.md` and the console say
+  "NOT COMPARABLE" and print no deltas when fps or pipeline differ or cannot be verified (older runs have neither field),
+  or when `config_sha256` differs; `--allow-config-diff` keeps the comparison for a run that tests a config change.
+  `samples.csv` has new columns `homrec_gpu`, `ffmpeg_gpu`, `app_gpu`, `proc_gpu_encode`: GPU engine utilisation summed over
+  the engine instances of those processes only, shown in the summary as homrec/ffmpeg GPU next to the system-wide figures.
+  The sampler change is untested on Windows (the per-process counter instance names are assumed to start with `pid_<pid>_`).
+
 ### Fixed
 - **ffmpeg memory with NVENC:** with the same `homrec.hrc`, the ffmpeg process held about 300 MB while recording
   (about 175 MB in 3.1.2; `hr.exe` itself was unchanged at about 22 MB). The cause is B-frames in the NVENC mode
