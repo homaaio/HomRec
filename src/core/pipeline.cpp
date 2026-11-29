@@ -683,6 +683,7 @@ struct Pipeline {
     int  gpu_fail_count = 0;                  // runtime GPU errors so far (retry limit 3)
     std::chrono::steady_clock::time_point gpu_retry_at{};
     bool logged_gpu_scale_ = false;           // "desktop size changed, GPU path scales" logged once
+    bool logged_gpu_off_ = false;             // "gpu_convert is ON but the GPU path is not used" logged once
     bool nv12_valid = false;                  // a complete GPU-converted frame has been received at least once
     bool nv12_clean = false;                  // ...and nv12_buf still holds it (false after a zero-copy hand-over to the writer)
     std::vector<uint8_t> nv12_buf;            // latest clean GPU-converted frame
@@ -1513,6 +1514,13 @@ struct Pipeline {
                 gpu_failed = false;
                 gpu_fail_transient = false;
             }
+            std::string gpu_off_why;   // why gpu_convert (ON) is not used on this tick; logged once below
+            if (gpu_convert.load(std::memory_order_relaxed) && !gpu_failed) {
+                if (wgc_mode) gpu_off_why = "window capture (WGC) does not use it";
+                else if (overlays_need_base) gpu_off_why = "an overlay needs the BGRA base frame (CPU compositing)";
+                else if (!yuv_pool.IsNv12()) gpu_off_why = "the encoder takes I420 (software encoder), not NV12";
+                else if (!g_libs.dx_get_size) gpu_off_why = "the capture library has no size query";
+            }
             if (!gpu_failed && !wgc_mode && !overlays_need_base && gpu_convert.load(std::memory_order_relaxed) &&
                 recording.load(std::memory_order_acquire) && yuv_pool.IsNv12() &&
                 g_libs.dx_get_size) {
@@ -1572,7 +1580,17 @@ struct Pipeline {
                         if (nv12_buf.size() != nv_need) { nv12_buf.assign(nv_need, 0); nv12_valid = false; nv12_clean = false; }
                         gpu_tick = true;
                     }
+                } else {
+                    if (ov_blocks_gpu)
+                        gpu_off_why = "CPU-composited overlays need the output to be the same size as the capture area";
+                    else
+                        gpu_off_why = "capture/encode size is invalid or odd (" + std::to_string(src_rw) + "x" + std::to_string(src_rh) +
+                                      " -> " + std::to_string(gpu_enc_w) + "x" + std::to_string(gpu_enc_h) + ")";
                 }
+            }
+            if (!gpu_off_why.empty() && !logged_gpu_off_ && recording.load(std::memory_order_acquire)) {
+                logged_gpu_off_ = true;
+                HrLog::Info("GPU colour conversion is ON in settings but not used: " + gpu_off_why + ".");
             }
 #endif
 
