@@ -33,9 +33,12 @@ FAIL_MARKERS = ("recording did not start", "start cancelled", "no output file")
 VIDEO_EXT = (".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".ts")
 # (key, label, unit); lower is better for every one of them.
 METRICS = [("cpu_total", "CPU total", "%"), ("mem_used_mb", "Memory used", "MB"),
-           ("gpu_total", "GPU (approx.)", "%"), ("disk_read_mb", "Disk read", "MB/s"),
+           ("gpu_total", "GPU system-wide (approx.)", "%"), ("gpu_encode", "GPU Encode system-wide", "%"),
+           ("disk_read_mb", "Disk read", "MB/s"),
            ("disk_write_mb", "Disk write", "MB/s"), ("homrec_cpu", "homrec CPU", "%"),
-           ("ffmpeg_cpu", "ffmpeg CPU", "%"), ("proc_mem_mb", "Process memory", "MB")]
+           ("ffmpeg_cpu", "ffmpeg CPU", "%"), ("proc_mem_mb", "Process memory", "MB"),
+           ("proc_gpu_total", "GPU homrec+ffmpeg (approx.)", "%"), ("ffmpeg_gpu", "ffmpeg GPU", "%"),
+           ("homrec_gpu", "homrec GPU", "%"), ("proc_gpu_encode", "GPU Encode homrec+ffmpeg", "%")]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -62,6 +65,33 @@ def read_output_folder(config, exe_dir):
                 elif section_name == "capture" and line.lower().startswith("output_folder="):
                     folder = line.split("=", 1)[1].strip() or folder
     return folder if os.path.isabs(folder) else os.path.join(exe_dir, folder)
+
+
+def read_ini_value(config, section, key):
+    """key= from [section] of the .hrc, or \"\" when the file or the key is missing."""
+    if not config or not os.path.isfile(config):
+        return ""
+    cur = ""
+    with open(config, encoding="utf-8-sig", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("[") and line.endswith("]"):
+                cur = line[1:-1].strip().lower()
+            elif cur == section and line.lower().startswith(key + "="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
+def detect_pipeline(app_text):
+    """Which capture pipeline recorded, from the homrec log of this run: ddagrab, fallback (the normal HomRec
+    pipeline), mixed (ddagrab died and the recording continued on the normal one) or unknown (nothing logged)."""
+    low = app_text.lower()
+    used = "full-gpu capture + encode via ffmpeg ddagrab" in low
+    fell = ("full-gpu (ddagrab) capture not used" in low or "falling back to the normal capture pipeline" in low
+            or "ddagrab capture could not start" in low or "full-gpu (ddagrab) capture is switched off" in low)
+    if used and fell:
+        return "mixed"
+    return "ddagrab" if used else "fallback" if fell else "unknown"
 
 
 def git_info():
@@ -115,6 +145,7 @@ def load_samples(path):
     for r in rows:   # approximate GPU total: the engine types added together, capped at 100
         r["gpu_total"] = min(100.0, r.get("gpu_3d", 0) + r.get("gpu_decode", 0)
                              + r.get("gpu_encode", 0) + r.get("gpu_copy", 0))
+        r["proc_gpu_total"] = min(100.0, r.get("homrec_gpu", 0) + r.get("ffmpeg_gpu", 0) + r.get("app_gpu", 0))
     return rows
 
 
@@ -135,6 +166,20 @@ def verdict(before, after):
     return "better" if after < before else "worse"
 
 
+def not_comparable_reasons(prev, cur, allow_config_diff=False):
+    """Why two runs must not be compared: a different fps, pipeline or config. Empty list = comparable."""
+    reasons = []
+    for key, label in (("fps", "fps"), ("pipeline", "pipeline")):
+        b, a = prev.get(key, "unknown"), cur.get(key, "unknown")
+        if b in ("unknown", "mixed", "") or a in ("unknown", "mixed", ""):
+            reasons.append(f"{label} cannot be verified (before: {b or 'unknown'}, after: {a or 'unknown'})")
+        elif b != a:
+            reasons.append(f"{label} differs (before: {b}, after: {a})")
+    if prev.get("config_sha256") != cur.get("config_sha256") and not allow_config_diff:
+        reasons.append("config_sha256 differs (use --allow-config-diff when the config is the thing being tested)")
+    return reasons
+
+
 def compare(prev, cur):
     """Rows (label, before, after, delta %, verdict) for the averages, lower is better."""
     rows = []
@@ -148,7 +193,7 @@ def compare(prev, cur):
     return rows
 
 
-def write_summary(path, run, cmp_rows, cmp_note):
+def write_summary(path, run, cmp_rows, cmp_note, not_comparable=()):
     st = run["stats"]
     lines = [f"# Load test {run['name']}", "",
              f"- config: `{run['config'] or 'default'}`", f"- exe sha256: `{run['exe_sha256'][:16]}`",
@@ -159,6 +204,7 @@ def write_summary(path, run, cmp_rows, cmp_note):
              f"- samples used: {run['samples_used']} of {run['samples_total']} "
              f"(first {run['warmup_s']} s of the recording ignored)",
              f"- preview: {run.get('preview', 'unknown')}",
+             f"- fps: {run.get('fps', 'unknown')}, pipeline: {run.get('pipeline', 'unknown')}",
              f"- process memory: start {run.get('proc_mem_start_mb', 0)} MB, "
              f"end {run.get('proc_mem_end_mb', 0)} MB, peak {run.get('proc_mem_peak_mb', 0)} MB",
              f"- file write rate: {run.get('recording_write_mb_s', 0)} MB/s "
@@ -171,8 +217,12 @@ def write_summary(path, run, cmp_rows, cmp_note):
         s = st[key]
         lines.append(f"| {label} ({unit}) | {s['avg']} | {s['p95']} | {s['max']} |")
     lines += ["", "GPU is approximate: the engine types (3D, decode, encode, copy) are added together and capped at 100.",
+              "\"GPU system-wide\" counts every process on the PC; the homrec / ffmpeg GPU rows count only the engine "
+              "instances of those processes (hr.exe is added to \"homrec+ffmpeg\" when it runs).",
               "homrec / ffmpeg CPU is the share of the whole CPU, not of one core."]
-    if cmp_rows:
+    if not_comparable:
+        lines += ["", f"## Compared with {cmp_note}: NOT COMPARABLE", ""] + [f"- {r}" for r in not_comparable]
+    elif cmp_rows:
         lines += ["", f"## Compared with {cmp_note}", "", "| metric (avg) | before | after | delta % | |", "|---|---:|---:|---:|---|"]
         for label, b, a, d, v in cmp_rows:
             lines.append(f"| {label} | {b} | {a} | {d:+.1f} | {v} |")
@@ -236,6 +286,8 @@ def main():
     ap.add_argument("--interval", type=float, default=2.0)
     ap.add_argument("--warmup", type=float, default=20.0)
     ap.add_argument("--no-build", action="store_true")
+    ap.add_argument("--allow-config-diff", action="store_true",
+                    help="still compare when config_sha256 differs (fps and pipeline must match anyway)")
     args = ap.parse_args()
 
     if os.name != "nt":
@@ -368,11 +420,13 @@ def main():
                                    if rec_path and recorded > 0 else 0.0,
            "preview": "on" if preview_on else "off",
            "overload_warnings": overload, "capture_hitches": hitches,
-           "capture_stats": capture_stats}
+           "capture_stats": capture_stats,
+           "fps": read_ini_value(config, "capture", "target_fps") or "unknown",
+           "pipeline": detect_pipeline(app_text)}
     with open(os.path.join(run_dir, "run.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(run, f, indent=2, ensure_ascii=False)
 
-    cmp_rows, note = [], ""
+    cmp_rows, note, bad = [], "", []
     prev = previous_run(run_dir)
     if prev:
         prun, ppath = prev
@@ -381,8 +435,12 @@ def main():
             warn("the config differs from the previous run - the comparison may not be fair")
         if prun.get("exe_sha256") != run["exe_sha256"]:
             warn("homrec.exe differs from the previous run (expected when you compare a change)")
-        cmp_rows = compare(prun, run)
-    write_summary(os.path.join(run_dir, "summary.md"), run, cmp_rows, note)
+        bad = not_comparable_reasons(prun, run, args.allow_config_diff)
+        if bad:
+            warn(f"NOT COMPARABLE with {note}: " + "; ".join(bad))
+        else:
+            cmp_rows = compare(prun, run)
+    write_summary(os.path.join(run_dir, "summary.md"), run, cmp_rows, note, bad if prev else ())
 
     section("Result")
     for key, label, unit in METRICS:
