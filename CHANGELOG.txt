@@ -1,5 +1,15 @@
 welcome to changelog :D
 
+[Version 3.1.5] - 2026-11-28
+
+### Fixed
+- **ffmpeg memory with NVENC:** with the same `homrec.hrc`, the ffmpeg process held about 300 MB while recording
+  (about 175 MB in 3.1.2; `hr.exe` itself was unchanged at about 22 MB). The cause is B-frames in the NVENC mode
+  `p5 / tune hq / vbr` (`src/core/tools.cpp`). `-bf 0` is now added to the NVENC encoder arguments. Measured with
+  ffmpeg 8.0.1 on its own (synthetic 1080p60 source, same arguments otherwise): 326 MB with B-frames, 198 MB with
+  `-bf 0`. Not yet built or measured inside HomRec. Without B-frames the encoder compresses somewhat less
+  efficiently; the effect on file size and on GPU load was not measured.
+
 [Version 3.1.4] - 2026-11-25
 
 ## Fixed
