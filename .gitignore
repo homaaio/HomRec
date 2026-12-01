@@ -310,9 +310,7 @@ recordings/
 create/
 icons/
 plugins/
-Hom/plugins/*
-!Hom/plugins/*.hrp
-!Hom/plugins/index.json
+!src/plugins/
 *.png
 !Assets/for_repo/*.png
 *.jpg
@@ -336,3 +334,5 @@ build.cmd
 *.new
 # local files
 tools/commits.*
+# sampler output (tools/perf_sample*.ps1 -OutFile obs_samples.csv)
+obs_samples.csv
