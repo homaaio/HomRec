@@ -136,8 +136,9 @@ which are always available. Disabled permissions are listed in `plugins.log` whe
 - **Everything runs on HomRec's main thread.** Hooks, commands and setting handlers run one after another and block
   the window while they work. A slow network call, a long loop or `os.execute` freezes HomRec. There are no timers and
   no background tasks: your code runs only when a hook, a console command or a setting handler is called.
-- **Hooks never receive data about the event.** For example `on_recording_stop` gets no file name. Read what you need
-  with `homrec.settings_get` (for example `"output_folder"`).
+- **Most hooks receive no data about the event.** Only `on_recording_stop`, `on_replay_saved` (the file `path`) and
+  `on_custom_event` get arguments. For anything else read what you need with `homrec.settings_get` (for example
+  `"output_folder"`).
 - **Text is UTF-8.** Save `main.lua` as **UTF-8 without BOM**. A BOM at the start of the file is a syntax error
   (`unexpected symbol near '<\239>'`) because HomRec passes the file text straight to Lua.
 - **No API returns the plugin's own folder**, and `require` / `dofile` / `io.open` with a relative path use the working
@@ -153,8 +154,9 @@ Define a **global** function with one of these names. A `local function` is not 
 |---|---|---|
 | `on_load` | The plugin has been loaded (after the entry script ran). | none |
 | `on_unload` | HomRec shuts down normally. Best effort; not called after a crash or kill. | none |
-| `on_recording_start` / `on_recording_stop` | A recording starts / stops. | none |
-| `on_replay_saved` | An Instant Replay clip is saved. | none |
+| `on_recording_start` | A recording starts. | none |
+| `on_recording_stop` | A recording has been saved. | `path` (string, UTF-8): the saved file. Missing if HomRec has no path for it. |
+| `on_replay_saved` | An Instant Replay clip is saved. | `path` (string, UTF-8): the saved clip. |
 | `on_overlay_added` / `on_overlay_removed` | A layer is added / removed, by the user in the Layers panel **or by a plugin** (including yours). | none |
 | `on_custom_event` | Another plugin called `homrec.emit`. | `event` (string), `arg` (string) |
 

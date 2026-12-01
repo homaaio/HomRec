@@ -2144,7 +2144,10 @@ void HomRecMainFrame::OnRecordingFinalized() {
     pause_color_btn_->SetColours(FromColorref(theme_.warning), FromColorref(theme_.bg));
     pause_color_btn_->Enable2(false);
     SetStatusState(wxString::FromUTF8(lang_.Get("ready")), theme_.text_secondary);
-    if (plugins_) plugins_->EmitHook("on_recording_stop");
+    if (plugins_) {
+        const std::string out = wxString(rec_->last_output_path().c_str()).ToUTF8().data();
+        plugins_->EmitHook("on_recording_stop", out.empty() ? nullptr : out.c_str());
+    }
 
     // Came from HandleRecordingCrashed() rather than a normal DoStop() - let the user know
     // *why* recording just stopped on its own instead of silently landing back on Ready as if
@@ -2264,7 +2267,10 @@ void HomRecMainFrame::DoSaveReplay() {
     size_t slash = filename.find_last_of(L"\\/");
     if (slash != std::wstring::npos) filename = filename.substr(slash + 1);
     if (file_lbl_) file_lbl_->SetLabel(wxString::FromUTF8("Replay saved: ") + wxString(filename.c_str()));
-    if (plugins_) plugins_->EmitHook("on_replay_saved");
+    if (plugins_) {
+        const std::string out = wxString(saved_path.c_str()).ToUTF8().data();
+        plugins_->EmitHook("on_replay_saved", out.empty() ? nullptr : out.c_str());
+    }
 }
 
 namespace {

@@ -61,7 +61,8 @@ public:
     // Hook dispatch - calls the named global Lua function in every loaded
     // plugin's state, if defined, matching emit_hook()'s "call this method
     // on every plugin that has it" semantics.
-    void EmitHook(const char *hook_name);
+    // arg (UTF-8, may be null): passed to the handler as its one argument.
+    void EmitHook(const char *hook_name, const char *arg = nullptr);
     void EmitHookWithColors(const char *hook_name, const ThemeColors &colors);
 
     // emit()/on_custom_event(): a plugin-defined event broadcast to every OTHER loaded

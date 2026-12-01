@@ -2,6 +2,11 @@ welcome to changelog :D
 
 [Version 3.1.6] - 2026-12-01
 
+### Added
+- **Plugin hook arguments:** `on_recording_stop(path)` and `on_replay_saved(path)` now receive the saved file as a UTF-8
+  string. Handlers declared without a parameter keep working (Lua ignores extra arguments). Documented in
+  `docs/hr/plugins.md`. Not yet built or tested; on the crash-stop path the path is whatever the controller holds, not checked.
+
 ### Fixed
 - **CLI recording settings:** `homrec start` never applied "Cursor", "GPU colour conversion" and "GPU overlays" to the
   capture pipeline; they were only set by the main window's preview timer, which the CLI does not have. The pipeline

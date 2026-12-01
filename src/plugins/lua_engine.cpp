@@ -267,12 +267,13 @@ void LuaPluginEngine::UnloadAll() {
     for (const auto &id : std::vector<std::string>(loaded_ids_)) UnloadPlugin(id);
 }
 
-void LuaPluginEngine::EmitHook(const char *hook_name) {
+void LuaPluginEngine::EmitHook(const char *hook_name, const char *arg) {
     for (auto &kv : plugins_) {
         lua_State *L = kv.second->L;
         lua_getglobal(L, hook_name);
         if (lua_isfunction(L, -1)) {
-            if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
+            if (arg) lua_pushstring(L, arg);
+            if (lua_pcall(L, arg ? 1 : 0, 0, 0) != LUA_OK) {
                 const char *err = lua_tostring(L, -1);
                 OutputDebugStringA(("Plugin hook error [" + kv.first + "::" + hook_name + "]: " +
                                      (err ? err : "?") + "\n").c_str());
