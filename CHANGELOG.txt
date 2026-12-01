@@ -1,5 +1,15 @@
 welcome to changelog :D
 
+[Version 3.1.6] - 2026-12-01
+
+### Fixed
+- **CLI recording settings:** `homrec start` never applied "Cursor", "GPU colour conversion" and "GPU overlays" to the
+  capture pipeline; they were only set by the main window's preview timer, which the CLI does not have. The pipeline
+  defaults (cursor off, GPU conversion off) were used whatever `homrec.hrc` said. `Start()` now applies the three values
+  once right after the pipeline is created, the same expressions `SyncOverlays()` uses. Found by reading the code after
+  a load test never logged the gpu_convert line. Not yet built or tested. CLI load-test numbers from before this change
+  are not comparable with later ones (`config_sha256` is the same, behaviour is not).
+
 [Version 3.1.5] - 2026-11-28
 
 ### Changed
@@ -7,25 +17,29 @@ welcome to changelog :D
   name the cause (e.g. `OpenEncodeSessionEx failed`) as `cause from ffmpeg: ...`. The generic hint chosen from the exit
   code (for -2 it said "ENOENT: create the output folder / check ffmpeg.exe") is only printed when no such line is found,
   because the exit code alone proved misleading when NVENC failed to open. The list of recognised lines is a guess from
-  ffmpeg's usual NVENC messages; not yet built, not yet tried against a real failing log.
+  ffmpeg's usual NVENC messages. Tried against a real failing NVENC start (`OpenEncodeSessionEx failed: no encode
+  device`): the cause line is printed and the ENOENT hint is gone.
 - **gpu_convert log:** when `gpu_convert` is ON but the GPU colour-conversion path is not used, the capture log now says
   why, once per recording (`GPU colour conversion is ON in settings but not used: ...`): window capture, an overlay that
   needs the BGRA frame, a software encoder (I420), or an unusable capture/encode size. Log line only; the behaviour is
-  unchanged. Not yet built or tested; it is not known yet whether it explains the 0 "GPU NV12 frames" seen in the stats.
+  unchanged. Not seen firing yet: in `homrec` (CLI) recordings the setting never reached the pipeline (fixed
+  in 3.1.6), so those load tests show 0 "GPU NV12 frames" whatever the config says.
 - **Load test (`tools/perf_test.py`, `tools/perf_sample.ps1`):** `run.json` now records `fps` (target_fps from the .hrc) and
   `pipeline` (`ddagrab`, `fallback`, `mixed` or `unknown`, read from the homrec log). `summary.md` and the console say
   "NOT COMPARABLE" and print no deltas when fps or pipeline differ or cannot be verified (older runs have neither field),
   or when `config_sha256` differs; `--allow-config-diff` keeps the comparison for a run that tests a config change.
   `samples.csv` has new columns `homrec_gpu`, `ffmpeg_gpu`, `app_gpu`, `proc_gpu_encode`: GPU engine utilisation summed over
   the engine instances of those processes only, shown in the summary as homrec/ffmpeg GPU next to the system-wide figures.
-  The sampler change is untested on Windows (the per-process counter instance names are assumed to start with `pid_<pid>_`).
+  Checked in one 300 s run on Windows: `homrec_gpu`, `ffmpeg_gpu` and `proc_gpu_encode` are filled; `app_gpu` is 0 while
+  `hr.exe` is not running.
 
 ### Fixed
 - **ffmpeg memory with NVENC:** with the same `homrec.hrc`, the ffmpeg process held about 300 MB while recording
   (about 175 MB in 3.1.2; `hr.exe` itself was unchanged at about 22 MB). The cause is B-frames in the NVENC mode
   `p5 / tune hq / vbr` (`src/core/tools.cpp`). `-bf 0` is now added to the NVENC encoder arguments. Measured with
   ffmpeg 8.0.1 on its own (synthetic 1080p60 source, same arguments otherwise): 326 MB with B-frames, 198 MB with
-  `-bf 0`. Not yet built or measured inside HomRec. Without B-frames the encoder compresses somewhat less
+  `-bf 0`. Measured inside HomRec (300 s load test, 1080p60, h264_nvenc): process memory avg 365.88 MB -> 240.99 MB (-124.89 MB),
+  B-frames in the file 13404 of 18073 -> 0 of 18042; the two runs differ in config and desktop activity. Without B-frames the encoder compresses somewhat less
   efficiently; the effect on file size and on GPU load was not measured.
 
 [Version 3.1.4] - 2026-11-25

@@ -1674,6 +1674,9 @@ bool RecordingController::Start(std::wstring &error_out) {
             hr_pl_set_preview_fps(pipeline_, state_.preview_fps);
             hr_pl_set_preview_low(pipeline_, preview_low_ ? 1 : 0);
             hr_pl_set_preview_needed(pipeline_, PreviewNeededFlag());
+            hr_pl_set_include_cursor(pipeline_, (state_.cursor_enabled && state_.DesktopIsPlain()) ? 1 : 0);
+            hr_pl_set_gpu_convert(pipeline_, state_.gpu_convert ? 1 : 0);
+            hr_pl_set_gpu_overlay(pipeline_, state_.gpu_overlay ? 1 : 0);
         }
         if (!pipeline_ || !pipeline_started) {
             // CreatePipelineForTarget() sets wgc_disabled_ when Windows.Graphics.Capture could not be
