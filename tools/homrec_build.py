@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # btw im from windows
+import argparse
 import contextlib
 import hashlib
 import os
@@ -90,10 +91,22 @@ def warn(msg):
     print(f"  {C.YELLOW}WARNING:{C.RESET} {msg}")
 
 def error(msg):
-    print(f"  {C.RED}ERROR:{C.RESET} {msg}")
+    # Always stderr so errors still surface in quiet/unattended mode.
+    print(f"  {C.RED}ERROR:{C.RESET} {msg}", file=sys.stderr)
 
 def success(msg):
     print(f"  {C.GREEN}{OK}{C.RESET} {msg}")
+
+
+@contextlib.contextmanager
+def quiet_output(enabled):
+    """Swallow everything printed by the build steps when enabled."""
+    if not enabled:
+        yield
+        return
+    with open(os.devnull, "w", encoding="utf-8") as devnull, \
+            contextlib.redirect_stdout(devnull):
+        yield
 
 
 class _NoopState:
@@ -237,6 +250,96 @@ def sanitize_label(label):
     return label.strip("-") or "build"
 
 # ---------------------------------------------------------------------------
+# CLI argument helpers
+# ---------------------------------------------------------------------------
+
+def parse_yes_no(value, default=True):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    v = str(value).strip().lower()
+    if v in ("", "y", "yes", "true", "1", "on"):
+        return True
+    if v in ("n", "no", "false", "0", "off"):
+        return False
+    warn(f"unrecognised yes/no value {value!r} - using {default}")
+    return default
+
+PRESET_ALIASES = {
+    "1": "full",
+    "full": "full",
+    "2": "portable",
+    "portable": "portable",
+    "3": "source",
+    "source": "source",
+    "src": "source",
+}
+
+FORMAT_ALIASES = {
+    "1": "zip",
+    "zip": "zip",
+    "2": "tar.gz",
+    "tar.gz": "tar.gz",
+    "targz": "tar.gz",
+    "tgz": "tar.gz",
+    "3": "7z",
+    "7z": "7z",
+}
+
+def normalize_preset(value):
+    if value is None:
+        return None
+    key = str(value).strip().lower()
+    if key not in PRESET_ALIASES:
+        raise ValueError(f"unknown --type {value!r} (use 1/full, 2/portable or 3/source)")
+    return PRESET_ALIASES[key]
+
+def normalize_format(value):
+    if value is None:
+        return None
+    key = str(value).strip().lower()
+    if key not in FORMAT_ALIASES:
+        raise ValueError(f"unknown --form {value!r} (use zip, tar.gz or 7z)")
+    return FORMAT_ALIASES[key]
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(
+        prog="homrec_build.py",
+        description="Build HomRec release archives. Run with no arguments for "
+                    "the interactive wizard, or pass flags for unattended use.",
+        epilog=(
+            "examples:\n"
+            "  python3 tools/homrec_build.py\n"
+            "  python3 tools/homrec_build.py --ver 3.1.6 --build n "
+            "--count 1 --label source --type 3 --form zip\n"
+            "  python3 tools/homrec_build.py --type full --form tar.gz\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--ver", default=None,
+                        help="release version; omit to use src/ui/version.h")
+    parser.add_argument("--build", nargs="?", const="yes", default=None,
+                        help="build hr.exe/homrec.exe first: y/yes or n/no "
+                             "(default: yes when using flags)")
+    parser.add_argument("--ffmpeg", nargs="?", const="", default=None,
+                        metavar="PATH",
+                        help="ffmpeg.exe (or folder containing it) to bundle; "
+                             "omit to auto-find")
+    parser.add_argument("--count", type=int, default=None,
+                        help="number of archives to make (1-6, default: 1)")
+    parser.add_argument("--label", default=None,
+                        help="archive label, e.g. source or win64-full")
+    parser.add_argument("--type", dest="preset", default=None,
+                        help="archive contents: 1/full, 2/portable or 3/source")
+    parser.add_argument("--form", "--format", dest="fmt", default=None,
+                        help="archive format: zip, tar.gz or 7z")
+    parser.add_argument("--installer", nargs="?", const="yes", default=None,
+                        help="build the Windows installer too: y/yes or n/no "
+                             "(default: no when using flags)")
+    return parser.parse_args(argv)
+
+# ---------------------------------------------------------------------------
 # Step 2: version
 # ---------------------------------------------------------------------------
 
@@ -269,13 +372,30 @@ def write_version(new_version):
         f.write(content)
     return True
 
-def step_version():
+def step_version(cli_version=None, interactive=True):
     section("Version")
     current = read_current_version()
     if current:
         print(f"  Current version: {C.BOLD}{current}{C.RESET}  {C.DIM}(src/ui/version.h){C.RESET}")
     else:
         warn("could not read the current version from src/ui/version.h")
+
+    if cli_version is not None:
+        version = cli_version.strip().lstrip("vV")
+        if not version:
+            error("--ver was given an empty version")
+            sys.exit(1)
+        if current != version:
+            if write_version(version):
+                success(f"version.h updated -> {version}")
+        return version
+
+    if not interactive:
+        if current:
+            print(f"  {C.DIM}using version.h version{C.RESET} {C.BOLD}{current}{C.RESET}")
+            return current
+        error("could not read a version from src/ui/version.h - pass --ver")
+        sys.exit(1)
 
     version = ask("Release version (e.g. 2.1.0)", default=current)
     version = version.lstrip("vV")
@@ -316,7 +436,7 @@ def to_msys_path(win_path):
         return f"/{drive[0].lower()}{rest}"
     return rest
 
-def run_in_mingw64(shell_cmd, cwd):
+def run_in_mingw64(shell_cmd, cwd, quiet=False):
     bash = find_msys2_bash()
     if not bash:
         error("MSYS2 not found (looked in MSYS2_ROOT and "
@@ -334,21 +454,39 @@ def run_in_mingw64(shell_cmd, cwd):
 
     msys_cwd = to_msys_path(cwd)
     full_cmd = f"cd '{msys_cwd}' && {shell_cmd}"
-    print(f"  {C.DIM}$ [MSYS2 MINGW64]{C.RESET} {shell_cmd}")
+    if not quiet:
+        print(f"  {C.DIM}$ [MSYS2 MINGW64]{C.RESET} {shell_cmd}")
     try:
-        result = subprocess.run([bash, "-lc", full_cmd], cwd=cwd, env=env)
+        if quiet:
+            # Keep unattended runs silent, but still show the compiler output
+            # if the build actually fails.
+            result = subprocess.run(
+                [bash, "-lc", full_cmd], cwd=cwd, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+            )
+            if result.returncode != 0:
+                sys.stderr.write(result.stdout[-4000:])
+        else:
+            result = subprocess.run([bash, "-lc", full_cmd], cwd=cwd, env=env)
         return result.returncode == 0
     except FileNotFoundError:
         error(f"'{bash}' could not be run.")
         return False
 
-def step_build():
+def step_build(do_build=None, interactive=True, quiet=False):
     section("Build")
     hr_exe = os.path.join(REPO_ROOT, "hr.exe")
     hom_exe = os.path.join(REPO_ROOT, "hom.exe")
 
-    if ask_yes_no("Rebuild hr.exe and homrec.exe now "
-                  "(clean cmake build of hr and homrec, in MSYS2 MINGW64)?"):
+    if do_build is None:
+        if interactive:
+            do_build = ask_yes_no("Rebuild hr.exe and homrec.exe now "
+                                  "(clean cmake build of hr and homrec, in MSYS2 MINGW64)?")
+        else:
+            do_build = True
+
+    if do_build:
         # Same Lua paths CMakeLists.txt defaults to - overridable via env vars
         # for anyone whose lua54 is not installed at C:/lua54.
         lua_inc = os.environ.get("LUA_INCLUDE_DIR", os.path.join(REPO_ROOT, "lua54", "include").replace("\\", "/"))
@@ -359,11 +497,11 @@ def step_build():
             f"-DLUA_INCLUDE_DIR=\"{lua_inc}\" -DLUA_LIB_DIR=\"{lua_lib}\" && "
             f"cmake --build build -j"
         )
-        ok = run_in_mingw64(make_cmd, REPO_ROOT)
+        ok = run_in_mingw64(make_cmd, REPO_ROOT, quiet=quiet)
         if not ok:
             error("build finished with an error")
-            if not ask_yes_no("Continue with the old hr.exe (if any)?",
-                              default_yes=False):
+            if not interactive or not ask_yes_no("Continue with the old hr.exe (if any)?",
+                                                 default_yes=False):
                 sys.exit(1)
 
     if not os.path.isfile(hr_exe):
@@ -376,11 +514,21 @@ def step_build():
     return (hr_exe if os.path.isfile(hr_exe) else None,
             hom_exe if os.path.isfile(hom_exe) else None)
 
-def find_ffmpeg():
+def find_ffmpeg(cli_path=None, interactive=True):
     section("ffmpeg")
     # No "use this ffmpeg.exe for the full build?" prompt here: the
     # 'full' vs 'portable' choice in step_archives() *is* the
     # "add ffmpeg or not" decision.
+    if cli_path:
+        path = os.path.abspath(os.path.expanduser(cli_path))
+        if os.path.isdir(path):
+            path = os.path.join(path, "ffmpeg.exe")
+        if os.path.isfile(path):
+            success(f"using {path} (bundled in 'full' archives)")
+            return path
+        error(f"ffmpeg not found at {cli_path} - skipping ffmpeg")
+        return None
+
     candidates = [
         os.path.join(REPO_ROOT, "ffmpeg", "ffmpeg.exe"),
         os.path.join(REPO_ROOT, "ffmpeg.exe"),  # legacy location
@@ -394,6 +542,11 @@ def find_ffmpeg():
     if found:
         success(f"using {found} (bundled in 'full' archives)")
         return found
+
+    if not interactive:
+        print(f"  {C.DIM}no ffmpeg - 'full' archives will be built without it "
+              f"(like 'portable').{C.RESET}")
+        return None
 
     manual = ask("Path to the ffmpeg.exe to bundle in 'full' archives "
                  "(Enter to skip)", default="")
@@ -604,11 +757,18 @@ def _size_str(num_bytes):
         return f"{mb / 1024:.2f} GB"
     return f"{mb:.1f} MB"
 
-def step_archives(version, hr_exe, hom_exe, ffmpeg_path):
+def step_archives(version, hr_exe, hom_exe, ffmpeg_path,
+                  count=None, label=None, preset=None, fmt=None,
+                  interactive=True):
     section("Release archives")
     os.makedirs(DIST_DIR, exist_ok=True)
 
-    count = ask_int("How many archives to prepare", default=1, lo=1, hi=6)
+    if count is None:
+        count = ask_int("How many archives to prepare", default=1, lo=1, hi=6) \
+            if interactive else 1
+    if count < 1 or count > 6:
+        error(f"--count must be between 1 and 6 (got {count})")
+        sys.exit(1)
 
     preset_options = [
         ("full", "Full (hr.exe + hom.exe + ffmpeg.exe + docs + cfg)"),
@@ -616,20 +776,32 @@ def step_archives(version, hr_exe, hom_exe, ffmpeg_path):
         ("source", "Source-only (source code, no binaries)"),
     ]
 
+    if preset is None:
+        preset = ask_choice("What should go in the archive?", preset_options) \
+            if interactive else "full"
+    if fmt is None:
+        fmt = ask_choice("Archive format?", FORMAT_OPTIONS) \
+            if interactive else "zip"
+
     produced = []
     for i in range(1, count + 1):
         print(f"\n{C.BOLD}--- Archive {i}/{count} ---{C.RESET}")
-        label = sanitize_label(ask(f"Label for archive #{i} (e.g. win64-full)",
-                                   default=f"build{i}"))
-        preset = ask_choice("What should go in the archive?", preset_options)
-        fmt = ask_choice("Archive format?", FORMAT_OPTIONS)
+        if label is not None:
+            # One --label is convenient for a single archive; with --count > 1
+            # add the index so the outputs don't overwrite each other.
+            archive_label = sanitize_label(f"{label}-{i}" if count > 1 else label)
+        elif interactive:
+            archive_label = sanitize_label(ask(f"Label for archive #{i} (e.g. win64-full)",
+                                               default=f"build{i}"))
+        else:
+            archive_label = f"build{i}"
 
         files = collect_files(preset, hr_exe, hom_exe, ffmpeg_path)
         if not files:
             warn("nothing to archive (no files for this preset) - skipping")
             continue
 
-        out_name = f"homrec-{version}-{label}.{fmt}"
+        out_name = f"homrec-{version}-{archive_label}.{fmt}"
         out_path = os.path.join(DIST_DIR, out_name)
         try:
             make_archive(files, out_path, fmt)
@@ -652,14 +824,17 @@ def find_iscc():
     ]
     return next((p for p in candidates if p and os.path.isfile(p)), None)
 
-def step_installer(version):
+def step_installer(version, do_installer=None, interactive=True):
     section("Windows installer")
     iscc = find_iscc()
     if not iscc:
         warn("Inno Setup (ISCC.exe) not found - skipping the installer. "
              "Install Inno Setup, or build installer\\HomRec.iss by hand.")
         return None
-    if not ask_yes_no("Build the Windows installer now?"):
+    if do_installer is None:
+        do_installer = ask_yes_no("Build the Windows installer now?") \
+            if interactive else False
+    if not do_installer:
         return None
 
     out_path = os.path.join(DIST_DIR, f"homrec-setup-win64-{version}.exe")
@@ -760,29 +935,56 @@ def banner():
     print(f"{C.BOLD}{C.MAGENTA}  {DOT} HomRec release builder{C.RESET}")
     print(f"{C.BOLD}{C.MAGENTA}{line}{C.RESET}")
 
-def main():
-    banner()
-    print("Welcome! Let's put together the release archives for GitHub/mirrors.")
-    print(f"{C.DIM}Directory: {REPO_ROOT}{C.RESET}")
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    args = parse_args(argv)
+    interactive = len(argv) == 0
+
+    try:
+        preset = normalize_preset(args.preset)
+        fmt = normalize_format(args.fmt)
+    except ValueError as e:
+        error(str(e))
+        sys.exit(2)
+    if args.count is not None and not (1 <= args.count <= 6):
+        error(f"--count must be between 1 and 6 (got {args.count})")
+        sys.exit(2)
+
+    quiet = not interactive
+    if interactive:
+        banner()
+        print("Welcome! Let's put together the release archives for GitHub/mirrors.")
+        print(f"{C.DIM}Directory: {REPO_ROOT}{C.RESET}")
 
     start_time = time.time()
 
-    version = step_version()
-    hr_exe, hom_exe = step_build()
-    ffmpeg_path = find_ffmpeg()
-    produced = step_archives(version, hr_exe, hom_exe, ffmpeg_path)
-    installer = step_installer(version)
-    if installer:
-        produced.append(installer)
+    # Unattended runs stay silent: all step banners, subprocess output and
+    # progress bars are swallowed, and only the final "Done" summary is shown.
+    with quiet_output(quiet):
+        version = step_version(args.ver, interactive=interactive)
+        do_build = None if args.build is None else parse_yes_no(args.build)
+        hr_exe, hom_exe = step_build(do_build, interactive=interactive,
+                                     quiet=quiet)
+        ffmpeg_path = find_ffmpeg(args.ffmpeg, interactive=interactive)
+        produced = step_archives(version, hr_exe, hom_exe, ffmpeg_path,
+                                 count=args.count, label=args.label,
+                                 preset=preset, fmt=fmt,
+                                 interactive=interactive)
+        do_installer = None if args.installer is None else parse_yes_no(args.installer)
+        installer = step_installer(version, do_installer=do_installer,
+                                   interactive=interactive)
+        if installer:
+            produced.append(installer)
 
-    section("Other bits")
-    write_checksums(produced)
-    notes_path = extract_release_notes(version)
-    if notes_path:
-        success(f"release notes (from CHANGELOG.txt) saved to {notes_path}")
-    else:
-        warn("could not pull a section out of CHANGELOG.txt - no release notes created")
-    suggest_git_commands(version)
+        section("Other bits")
+        write_checksums(produced)
+        notes_path = extract_release_notes(version)
+        if notes_path:
+            success(f"release notes (from CHANGELOG.txt) saved to {notes_path}")
+        else:
+            warn("could not pull a section out of CHANGELOG.txt - no release notes created")
+        suggest_git_commands(version)
 
     elapsed = time.time() - start_time
     section("Done")
@@ -792,9 +994,10 @@ def main():
         for p in produced:
             print(f"    {C.DIM}{DOT}{C.RESET} {os.path.basename(p)}  "
                   f"{C.DIM}({_size_str(os.path.getsize(p))}){C.RESET}")
-        print()
-        print(f"  {C.DIM}Everything is in {DIST_DIR} - ready to upload to "
-              f"GitHub Releases/mirrors.{C.RESET}")
+        if interactive:
+            print()
+            print(f"  {C.DIM}Everything is in {DIST_DIR} - ready to upload to "
+                  f"GitHub Releases/mirrors.{C.RESET}")
     else:
         warn("no archive was built")
 
