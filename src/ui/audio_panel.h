@@ -149,5 +149,4 @@ enum AudioPanelControlId {
     ID_AUDIO_MUTE_BASE  = 2200,   // + channel index
     ID_AUDIO_MENU_BASE  = 2300,   // + channel index
     ID_AUDIO_ADD        = 2400,
-    ID_AUDIO_CLOSE      = 2005,   // legacy id, unused
 };
