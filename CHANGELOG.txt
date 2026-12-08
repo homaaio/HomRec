@@ -1,5 +1,17 @@
 welcome to changelog :D
 
+[Unreleased]
+
+### Changed
+- internal: added a Windows CI workflow (`windows-ci.yml`), `CMakePresets.json`, `.clang-format` and `.editorconfig`;
+  `LUA_LIB_DIR` falls back to the MSYS2 `lib` folder when `C:/lua54/lib` does not exist. No user-visible change.
+  Not yet run: the workflow and the presets have not been executed on Windows.
+- internal: `HrLog::Info/Warn/Error/Write` renamed to `hr::log::info/warn/error/write` (314 call sites in 24 files); the old
+  names remain as forwarding inline functions in `utils/log.h` until open branches have moved. Log output is unchanged.
+  Checked: the Linux-buildable sources compile and all 11 `scripts/linux/test.sh` suites pass. Not checked: the Windows-only
+  files were not compiled (no MinGW here), so the Windows build still has to confirm it.
+- internal: `docs/smth.html` (the "Page Not Available" page) renamed to `docs/404.html`; removed the unused `ID_AUDIO_CLOSE`.
+
 [Version 3.1.6] - 2026-12-01
 
 ### Added
@@ -14,6 +26,19 @@ welcome to changelog :D
   once right after the pipeline is created, the same expressions `SyncOverlays()` uses. Found by reading the code after
   a load test never logged the gpu_convert line. Not yet built or tested. CLI load-test numbers from before this change
   are not comparable with later ones (`config_sha256` is the same, behaviour is not).
+
+### Changed
+- **Load test: GPU counters per adapter (`tools/perf_sample.ps1`, `tools/perf_test.py`):** every GPU Engine counter
+  instance name contains the adapter's `<luid>_<phys_N>`, so the sampler now repeats the `homrec_gpu`, `ffmpeg_gpu`,
+  `app_gpu` and `proc_gpu_encode` sums once per adapter and appends columns such as
+  `homrec_gpu_luid_0x00000000_0x0000aa2a_phys_0` after the existing ones, which keep their names and meaning. The
+  LUID → adapter name / vendor / "drives the desktop" map is read from DXGI at start-up (PowerShell cannot call DXGI
+  COM methods itself, so the calls are in a small C# type compiled by `Add-Type`), written next to the CSV as
+  `<name>.adapters.json`, and copied into `run.json` as `gpu_adapters` together with per-adapter average / p95 / max
+  statistics. Checked in one 60 s `h264_nvenc` run on the development laptop: all of homrec's GPU counters were on the
+  Intel UHD adapter that drives `\\.\DISPLAY1` (23.25 % average), all of ffmpeg's on the RTX 3050 Ti that has no
+  outputs (71.9 %), the Microsoft Basic Render Driver stayed at 0, and the existing columns keep their names, order
+  and meaning. Runs recorded before this change have no per-adapter columns and no `gpu_adapters` in `run.json`.
 
 [Version 3.1.5] - 2026-11-28
 
