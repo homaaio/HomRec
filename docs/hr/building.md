@@ -13,7 +13,7 @@ For contributors. Windows only. Normal users should download a release ([getting
 | MSYS2 in `C:\msys64` | `build.cmd` looks for `C:\msys64\usr\bin\bash.exe` and stops with an error if it is missing. |
 | The **UCRT64** toolchain (g++, windres, mingw32-make) and CMake 3.15+ | HomRec's shipped wxWidgets and Lua DLLs are UCRT builds; the MINGW64 (MSVCRT) toolchain cannot be used. |
 | wxWidgets 3.2 (MSW, Unicode, DLL) for UCRT64 | The UI. CMake expects headers in `<msys prefix>/include/wx-3.2`. |
-| Lua 5.4 headers and import library | Plugin host. Defaults: `lua54\include` in the repo, `C:/lua54/lib`. |
+| Lua 5.4 headers and import library | Plugin host. Defaults: `lua54\include` in the repo, `C:/lua54/lib` (if that folder does not exist, the MSYS2 `lib` folder, e.g. from `mingw-w64-ucrt-x86_64-lua`). |
 | FFmpeg 6+ | Only at run time (and ddagrab needs 6+). |
 | Python 3 | Optional: `tools/build.py`, `tools/homrec_build.py`. |
 | Inno Setup 6 | Optional: the installer. |
@@ -40,6 +40,16 @@ python tools\build.py hr         # hr.exe only
 
 `build.cmd` runs `cmake -S . -B build -G "MinGW Makefiles"` followed by `cmake --build build -j` inside the UCRT64
 shell. Extra arguments go to the configure step, for example `build.cmd -DHR_LTO=OFF`.
+
+The same builds are available as CMake presets (CMake 3.21 or newer, UCRT64 shell):
+
+```
+cmake --preset win-release && cmake --build --preset win-release -j     # also: win-debug, win-nolto, win-tests
+ctest --preset win-tests                                                # after building win-tests
+cmake --preset linux-release && cmake --build --preset linux-release    # Linux; also: linux-tests
+```
+
+The `Windows` GitHub workflow (`.github/workflows/windows-ci.yml`) runs the `win-tests` preset on every pull request.
 
 If Lua is not in the default place:
 

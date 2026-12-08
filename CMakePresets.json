@@ -1,0 +1,77 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "win-base",
+      "hidden": true,
+      "generator": "MinGW Makefiles",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "win-release",
+      "displayName": "Windows release (LTO on)",
+      "inherits": "win-base",
+      "binaryDir": "${sourceDir}/build"
+    },
+    {
+      "name": "win-debug",
+      "displayName": "Windows debug (-g, LTO off)",
+      "inherits": "win-base",
+      "binaryDir": "${sourceDir}/build-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "HR_LTO": "OFF" }
+    },
+    {
+      "name": "win-nolto",
+      "displayName": "Windows release, LTO off",
+      "inherits": "win-base",
+      "binaryDir": "${sourceDir}/build-nolto",
+      "cacheVariables": { "HR_LTO": "OFF" }
+    },
+    {
+      "name": "win-tests",
+      "displayName": "Windows release + unit tests",
+      "inherits": "win-base",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": { "HOMREC_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build-linux",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux release",
+      "inherits": "linux-base"
+    },
+    {
+      "name": "linux-tests",
+      "displayName": "Linux release + unit tests",
+      "inherits": "linux-base",
+      "cacheVariables": { "HOMREC_BUILD_TESTS": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "win-release", "configurePreset": "win-release" },
+    { "name": "win-debug", "configurePreset": "win-debug" },
+    { "name": "win-nolto", "configurePreset": "win-nolto" },
+    { "name": "win-tests", "configurePreset": "win-tests" },
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-tests", "configurePreset": "linux-tests" }
+  ],
+  "testPresets": [
+    {
+      "name": "win-tests",
+      "configurePreset": "win-tests",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "linux-tests",
+      "configurePreset": "linux-tests",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
