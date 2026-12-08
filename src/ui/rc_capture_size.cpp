@@ -3,6 +3,9 @@
 #include "recording_controller_internal.h"
 
 void RecordingController::ResolveCaptureSize() {
+    // Fresh target (or a fresh Start()/EnsurePreview() on the same one) -
+    // don't let a warning already shown for a *previous* recording's lost
+    // window suppress the first warning a new one legitimately earns.
     window_track_lost_warned_ = false;
 
     void *di = hr_di_create();
@@ -11,6 +14,9 @@ void RecordingController::ResolveCaptureSize() {
     float dpi = 96.0f;
     int idx = state_.monitor_id > 0 ? state_.monitor_id - 1 : 0;
 
+    // Unified "crop target" rect in virtual-desktop coordinates, resolved
+    // once, and used below for BOTH which monitor to capture and where to
+    // crop it - for either Window capture (from the live window's RECT)
     RECT target_rect{};
     bool have_target = false;
     bool is_window = WindowTargetDefined();
@@ -123,8 +129,14 @@ void RecordingController::ResolveCaptureSize() {
     if (is_window || is_region) {
         if (have_target) {
             RECT r = target_rect;
+            // Target rect is in virtual-desktop coordinates; crop_x_/y_ need to be relative to the
+            // captured monitor's own frame (monitor_left/top, set above), matching what bgra_buf
+            // actually holds.
             int wx = r.left - mx, wy = r.top - my;
             int ww = r.right - r.left, wh = r.bottom - r.top;
+            // Clamp to the monitor bounds - hr_pl_set_capture_rect() also clamps defensively, but
+            // doing it here too means output_w_/ output_h_ (computed from ww/wh below) reflect the
+            // actual clamped crop size, not the pre-clamp one.
             if (wx < 0) { ww += wx; wx = 0; }
             if (wy < 0) { wh += wy; wy = 0; }
             if (wx + ww > capture_w_) ww = capture_w_ - wx;
@@ -156,5 +168,8 @@ void RecordingController::ResolveCaptureSize() {
             hr::log::warn("Window capture: couldn't find the window '" +
                         WindowTargetLabel() + "' - falling back to full desktop.");
         }
+        // is_region with !have_target can't happen (is_region already
+        // requires region_w/h > 0, and have_target is unconditionally set
+        // true for it above).
     }
 }

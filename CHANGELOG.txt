@@ -1,6 +1,6 @@
 welcome to changelog :D
 
-[Version 3.2.0] - 2026-12-12
+[Version 3.2.0] - 2026-12-01
 
 ### Added
 - **Plugin hook arguments:** `on_recording_stop(path)` and `on_replay_saved(path)` now receive the saved file as a UTF-8
@@ -40,6 +40,12 @@ welcome to changelog :D
   `recording_controller_internal.h` (moved unchanged, `inline` added). No logic change, no user-visible change.
   Checked: every original line appears once in the new files, each member function is defined once, braces balance.
   Not checked: not compiled (no MinGW/wxWidgets here), so the Windows build still has to confirm it; hr.exe and homrec.exe were not run.
+- internal: `src/ui/main_frame.cpp` (3216 lines) split into `main_frame.cpp` plus `main_frame_preview.cpp` (PreviewPanel),
+  `main_frame_menu.cpp` (BuildMenuBar, OnMenu) and `main_frame_recording.cpp` (DoStart/DoStop/OnRecordingFinalized and
+  neighbours); shared includes and two helpers are in the private `main_frame_internal.h`. The hotkey code was NOT split out:
+  it shares `g_frame` and the `EVT_*` event types with the constructor. No logic change, no user-visible change.
+  Checked: every original line appears once in the new files, each member function is defined once, braces balance.
+  Not checked: not compiled (no MinGW/wxWidgets here), hr.exe was not run.
 
 [Version 3.1.5] - 2026-11-28
 
