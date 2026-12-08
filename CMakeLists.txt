@@ -26,7 +26,6 @@ endif()
 # on the command line instead of editing the file, e.g.:
 #   cmake -S . -B build -DLUA_INCLUDE_DIR=D:/lua/include -DLUA_LIB_DIR=D:/lua/lib
 set(LUA_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/lua54/include" CACHE PATH "Lua headers")
-set(LUA_LIB_DIR     "C:/lua54/lib"     CACHE PATH "Lua import lib dir")
 # wxWidgets and the C++ runtime must come from the SAME MSYS2 environment as the compiler.
 # Mixing .../mingw64 (MSVCRT) with .../ucrt64 (UCRT) headers and import libraries produces
 # link errors like undefined `__imp__snprintf_s`, `vswprintf_s` or `std::istream::seekg(fpos)`.
@@ -36,6 +35,14 @@ set(HOMREC_MSYS_PREFIX "C:/msys64/ucrt64")
 if(CMAKE_CXX_COMPILER MATCHES "^(.*)/bin/c\\+\\+\\.exe$")
     set(HOMREC_MSYS_PREFIX "${CMAKE_MATCH_1}")
 endif()
+# Lua library: C:/lua54/lib when it exists (the local layout), otherwise the lua package of the same MSYS2
+# environment (what CI installs). Still a cache variable, so -DLUA_LIB_DIR=... overrides both.
+if(EXISTS "C:/lua54/lib")
+    set(HR_LUA_LIB_DEFAULT "C:/lua54/lib")
+else()
+    set(HR_LUA_LIB_DEFAULT "${HOMREC_MSYS_PREFIX}/lib")
+endif()
+set(LUA_LIB_DIR "${HR_LUA_LIB_DEFAULT}" CACHE PATH "Lua import lib dir")
 set(WX_INCLUDE_DIR  "${HOMREC_MSYS_PREFIX}/lib/wx/include/msw-unicode-3.2" CACHE PATH "wx build-specific headers")
 set(WX_INCLUDE_DIR2 "${HOMREC_MSYS_PREFIX}/include/wx-3.2" CACHE PATH "wx headers")
 set(WX_LIB_DIR      "${HOMREC_MSYS_PREFIX}/lib" CACHE PATH "wx + MinGW runtime lib dir")

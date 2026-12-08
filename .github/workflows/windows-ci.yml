@@ -1,0 +1,45 @@
+name: Windows
+
+on:
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 (UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-wxwidgets3.2-msw
+            mingw-w64-ucrt-x86_64-lua
+
+      # LUA_LIB_DIR defaults to the MSYS2 prefix when C:/lua54/lib not exist (see CMakeLists.txt).
+      # HR_LTO=OFF: LTO roughly doubles the link time and CI needs to know that it builds.
+      - name: Configure
+        run: cmake --preset win-tests -DHR_LTO=OFF
+
+      - name: Build (hr.exe, homrec.exe, tests)
+        run: cmake --build --preset win-tests -j 4
+
+      - name: Unit tests
+        run: ctest --preset win-tests
