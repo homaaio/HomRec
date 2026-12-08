@@ -1789,6 +1789,35 @@ HR_EXPORT int hr_dx_output_desc(int adapter_idx, int output_idx,
 #endif
 }
 
+HR_EXPORT int hr_dx_output_adapter(int output_idx, unsigned int *vendor_id,
+                                     char *name_buf, int name_buf_len) {
+#ifdef _WIN32
+    if (output_idx < 0) return 0;
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1),
+               reinterpret_cast<void **>(factory.GetAddressOf()))))
+        return 0;
+    ComPtr<IDXGIAdapter1> adapter;
+    for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+        ComPtr<IDXGIOutput> output;
+        if (FAILED(adapter->EnumOutputs((UINT)output_idx, &output))) continue;
+        DXGI_ADAPTER_DESC1 desc{};
+        if (FAILED(adapter->GetDesc1(&desc))) continue;
+        if (vendor_id) *vendor_id = (unsigned int)desc.VendorId;
+        if (name_buf && name_buf_len > 0) {
+            int n = WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1,
+                                         name_buf, name_buf_len, nullptr, nullptr);
+            if (n <= 0) name_buf[0] = '\0';
+        }
+        return 1;
+    }
+    return 0;
+#else
+    (void)output_idx; (void)vendor_id; (void)name_buf; (void)name_buf_len;
+    return 0;
+#endif
+}
+
 // hr_dx_recommend_codec - First-launch-only helper (see main_frame.cpp's `first_launch` branch):
 HR_EXPORT int hr_dx_recommend_codec(char *out_buf, int buf_chars) {
     const char *codec = "libx264";

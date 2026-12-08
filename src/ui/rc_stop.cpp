@@ -14,12 +14,31 @@ void RecordingController::StopAsync(std::function<void()> on_done) {
     finalizing_ = true;
     StopIdleProbe(false);          // the screen probe lives only while a recording runs (waits <= ~100 ms)
     if (finalize_thread_.joinable()) finalize_thread_.join();
+
+    // If we're keeping the pipeline alive afterward for continued live preview, don't call
+    // hr_pl_stop() here - that joins the capture thread, which would freeze the preview the
+    // moment Stop() runs instead of leaving it live.
     bool keep_for_preview = pipeline_ && !state_.disable_preview;
+
+    // Sample the real recording time NOW. The finalize thread below spends seconds (up to ~30 s)
+    // waiting for ffmpeg and mixing audio while hr_ctl is still in RECORDING state, so reading
+    // elapsed_seconds() there returned "recording time + finalize time" - which made short
+    // recordings look "too long" for their video and got them wrongly slow-motion-stretched
+    // by hr_merge_av(), and inflated the duration shown in the summary.
     const double recorded_sec = elapsed_seconds();
+
+    // hr_pl_stop() itself waits (with a timeout) for the capture thread and then the writer
+    // thread to each signal that they've actually stopped - up to ~1s per thread, by design
+    // (see its own comment in pipeline.cpp).
     hr_ff_stop_graceful(ffproc_);
 
     finalize_thread_ = std::thread([this, keep_for_preview, recorded_sec, on_done]() {
+    // Everything below (stopping the pipeline, mixing/merging audio, the mkv->mp4 copy) is not time-critical, and the
+    // user is usually back in the game by now: keep this thread out of the game's way.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    // The live mixer hands its last audio to the encoder BEFORE the video side is ended (the in-process
+    // encoder is finalized by the pipeline's writer thread when the recording segment closes below, and ffmpeg only
+    // opens its audio input after the video input is done).
     hr::log::info("Recording: Stop - ending the live audio mixer.");
     StopLiveAudio();
     hr::log::info("Recording: Stop - closing the recording segment.");
@@ -28,6 +47,11 @@ void RecordingController::StopAsync(std::function<void()> on_done) {
         // recording segment to close; the graceful "q" sent above is all it needs.
         if (!keep_for_preview) hr_pl_stop(pipeline_);
     } else if (!keep_for_preview) {
+        // hr_pl_stop() abandons whatever is still queued for ffmpeg (the writer thread's loop ends
+        // as soon as writer_running goes false), so the last <=8 queued frames - and the timeline
+        // slots they carry for a static screen - were lost from the end of every recording made
+        // with the live preview disabled. Close the segment first (the writer drains the queue
+        // and closes ffmpeg's stdin), exactly like the preview-on path does, then stop the threads.
         if (pipeline_) hr_pl_end_recording_segment(pipeline_, 3000);
         hr::log::info("Recording: Stop - stopping the capture and writer threads.");
         hr_pl_stop(pipeline_);
@@ -46,8 +70,13 @@ void RecordingController::StopAsync(std::function<void()> on_done) {
 }
 
 void RecordingController::FinishPipelineAfterStop(bool keep_for_preview) {
+    // Stop while paused left the pipeline (and audio) paused. With the
+    // live preview on the pipeline is kept alive, so the preview froze and the NEXT
+    // recording reused a paused pipeline and captured nothing.
     if (pipeline_) hr_pl_pause(pipeline_, 0);
     hr_audio_pause(0);
+    // In-process encoder: the writer thread detaches it by itself when the segment ends; this only matters when
+    // that timed out (the encoder object stays alive until StopFinalizeTail() ends and destroys it).
     if (pipeline_ && mfenc_) hr_pl_set_mf_sink(pipeline_, nullptr, 0);
     if (pipeline_) hr_pl_set_priority_boost(pipeline_, 0);
     // Back to the normal GPU class once the recording is over (live preview / idle capture are cheap).

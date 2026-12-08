@@ -83,6 +83,9 @@ set(HR_SOURCES
     src/win_main.cpp
     src/commands/ls.cpp
     src/ui/main_frame.cpp
+    src/ui/main_frame_preview.cpp
+    src/ui/main_frame_menu.cpp
+    src/ui/main_frame_recording.cpp
     src/ui/themed_widgets.cpp
     src/ui/theme.cpp
     src/ui/language.cpp

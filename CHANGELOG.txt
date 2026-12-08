@@ -1,6 +1,35 @@
 welcome to changelog :D
 
-[Version 3.2.0] - 2026-12-12
+[Unreleased]
+
+### Changed
+- internal: added a Windows CI workflow (`windows-ci.yml`), `CMakePresets.json`, `.clang-format` and `.editorconfig`;
+  `LUA_LIB_DIR` falls back to the MSYS2 `lib` folder when `C:/lua54/lib` does not exist. No user-visible change.
+  Not yet run: the workflow and the presets have not been executed on Windows.
+- internal: `HrLog::Info/Warn/Error/Write` renamed to `hr::log::info/warn/error/write` (314 call sites in 24 files); the old
+  names remain as forwarding inline functions in `utils/log.h` until open branches have moved. Log output is unchanged.
+  Checked: the Linux-buildable sources compile and all 11 `scripts/linux/test.sh` suites pass. Not checked: the Windows-only
+  files were not compiled (no MinGW here), so the Windows build still has to confirm it.
+- internal: `docs/smth.html` (the "Page Not Available" page) renamed to `docs/404.html`; removed the unused `ID_AUDIO_CLOSE`.
+- internal: `src/ui/recording_controller.cpp` (3642 lines) split into `recording_controller.cpp` plus `rc_start.cpp`, `rc_stop.cpp`,
+  `rc_preview.cpp`, `rc_replay.cpp`, `rc_overlays.cpp`, `rc_capture_size.cpp`; the helpers they share are in the private
+  `recording_controller_internal.h` (moved unchanged, `inline` added). No logic change, no user-visible change.
+  Checked: every original line appears once in the new files, each member function is defined once, braces balance.
+  Compiled: all new files built in the MinGW build of 2026-12-08. Not checked: hr.exe and homrec.exe were not run.
+- internal: `src/ui/main_frame.cpp` (3216 lines) split into `main_frame.cpp` plus `main_frame_preview.cpp` (PreviewPanel),
+  `main_frame_menu.cpp` (BuildMenuBar, OnMenu) and `main_frame_recording.cpp` (DoStart/DoStop/OnRecordingFinalized and
+  neighbours); shared includes and two helpers are in the private `main_frame_internal.h`. The hotkey code was NOT split out:
+  it shares `g_frame` and the `EVT_*` event types with the constructor. No logic change, no user-visible change.
+  Checked: every original line appears once in the new files, each member function is defined once, braces balance.
+  Compiled: all new files built in the MinGW build of 2026-12-08. Not checked: hr.exe was not run.
+
+### Fixed
+- **Link error `undefined reference to hr_dx_output_adapter`:** the function was declared and called (the "display is on a
+  different GPU than the encoder" check in `TryStartDdagrab`) but not defined anywhere in the source. Added it to
+  `src/core/dxgi_capture.cpp`: it returns the vendor id and name of the first adapter that has the given DXGI output.
+  Not checked: not linked or run yet; the behaviour is my reading of the call site, not tested on a hybrid-GPU PC.
+
+[Version 3.1.6] - 2026-12-01
 
 ### Added
 - **Plugin hook arguments:** `on_recording_stop(path)` and `on_replay_saved(path)` now receive the saved file as a UTF-8
@@ -27,19 +56,6 @@ welcome to changelog :D
   Intel UHD adapter that drives `\\.\DISPLAY1` (23.25 % average), all of ffmpeg's on the RTX 3050 Ti that has no
   outputs (71.9 %), the Microsoft Basic Render Driver stayed at 0, and the existing columns keep their names, order
   and meaning. Runs recorded before this change have no per-adapter columns and no `gpu_adapters` in `run.json`.
-- internal: added a Windows CI workflow (`windows-ci.yml`), `CMakePresets.json`, `.clang-format` and `.editorconfig`;
-  `LUA_LIB_DIR` falls back to the MSYS2 `lib` folder when `C:/lua54/lib` does not exist. No user-visible change.
-  Not yet run: the workflow and the presets have not been executed on Windows.
-- internal: `HrLog::Info/Warn/Error/Write` renamed to `hr::log::info/warn/error/write` (314 call sites in 24 files); the old
-  names remain as forwarding inline functions in `utils/log.h` until open branches have moved. Log output is unchanged.
-  Checked: the Linux-buildable sources compile and all 11 `scripts/linux/test.sh` suites pass. Not checked: the Windows-only
-  files were not compiled (no MinGW here), so the Windows build still has to confirm it.
-- internal: `docs/smth.html` (the "Page Not Available" page) renamed to `docs/404.html`; removed the unused `ID_AUDIO_CLOSE`.
-- internal: `src/ui/recording_controller.cpp` (3642 lines) split into `recording_controller.cpp` plus `rc_start.cpp`, `rc_stop.cpp`,
-  `rc_preview.cpp`, `rc_replay.cpp`, `rc_overlays.cpp`, `rc_capture_size.cpp`; the helpers they share are in the private
-  `recording_controller_internal.h` (moved unchanged, `inline` added). No logic change, no user-visible change.
-  Checked: every original line appears once in the new files, each member function is defined once, braces balance.
-  Not checked: not compiled (no MinGW/wxWidgets here), so the Windows build still has to confirm it; hr.exe and homrec.exe were not run.
 
 [Version 3.1.5] - 2026-11-28
 
