@@ -87,6 +87,12 @@ set(HR_SOURCES
     src/ui/theme.cpp
     src/ui/language.cpp
     src/ui/recording_controller.cpp
+    src/ui/rc_start.cpp
+    src/ui/rc_stop.cpp
+    src/ui/rc_preview.cpp
+    src/ui/rc_replay.cpp
+    src/ui/rc_overlays.cpp
+    src/ui/rc_capture_size.cpp
     src/ui/audio_panel.cpp
     src/ui/settings_dialog.cpp
     src/ui/preset_dialog.cpp
@@ -220,6 +226,12 @@ add_executable(homrec
     src/core/wgc_capture.cpp
     src/ui/hrc_config.cpp
     src/ui/recording_controller.cpp
+    src/ui/rc_start.cpp
+    src/ui/rc_stop.cpp
+    src/ui/rc_preview.cpp
+    src/ui/rc_replay.cpp
+    src/ui/rc_overlays.cpp
+    src/ui/rc_capture_size.cpp
     src/ui/win32_theme.cpp
     src/ui/window_picker_dialog.cpp
     src/utils/log.cpp
