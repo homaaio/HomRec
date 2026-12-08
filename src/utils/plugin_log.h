@@ -8,7 +8,7 @@ namespace HrPluginLog {
     void SetEnabled(bool enabled);
     bool IsEnabled();
 
-    // level: "INFO"/"WARN"/"ERROR", same convention as HrLog. plugin_id
+    // level: "INFO"/"WARN"/"ERROR", same convention as hr::log. plugin_id
     // may be empty for engine-level events (plugin system starting up,
     // shutting down) that aren't about any one plugin.
     void Write(const std::string &plugin_id, const char *level, const std::string &message);

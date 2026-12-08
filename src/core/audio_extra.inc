@@ -108,7 +108,7 @@ bool WasapiStream::open_process(unsigned long pid)
     // The completion callback runs on a system thread. If it has not fired within the timeout, do
     // NOT look at h->hr / h->client (the callback may be writing them right now) - just give up;
     if (WaitForSingleObject(h->ev, 4000) != WAIT_OBJECT_0) {
-        HrLog::Warn("Audio Mixer: per-process audio capture didn't answer within 4 s (pid " + std::to_string(pid) + ").");
+        hr::log::warn("Audio Mixer: per-process audio capture didn't answer within 4 s (pid " + std::to_string(pid) + ").");
         h->Release();
         return false;
     }
@@ -259,9 +259,9 @@ static void extra_worker(Extra *s)
             }
         }
     } catch (const std::exception &e) {
-        HrLog::Error(std::string("Extra audio source thread: uncaught exception (") + e.what() + ")");
+        hr::log::error(std::string("Extra audio source thread: uncaught exception (") + e.what() + ")");
     } catch (...) {
-        HrLog::Error("Extra audio source thread: uncaught unknown exception");
+        hr::log::error("Extra audio source thread: uncaught unknown exception");
     }
 }
 
@@ -325,9 +325,9 @@ HR_EXPORT int hr_audio_extra_add(int kind, const wchar_t *target, unsigned long 
     try {
         return hr_audio_extra_add_impl(kind, target, pid, vol, mute);
     } catch (const std::exception &e) {
-        HrLog::Error(std::string("Audio Mixer: adding a source failed (") + e.what() + ")");
+        hr::log::error(std::string("Audio Mixer: adding a source failed (") + e.what() + ")");
     } catch (...) {
-        HrLog::Error("Audio Mixer: adding a source failed (unknown exception)");
+        hr::log::error("Audio Mixer: adding a source failed (unknown exception)");
     }
     return -2;
 }

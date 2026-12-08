@@ -98,27 +98,27 @@ bool HrGpuOverlay::BuildPipeline() {
             if (mod) break;
         }
     }
-    if (!mod) { HrLog::Warn("GPU overlays: d3dcompiler_47.dll not found - overlays stay on the CPU."); return false; }
+    if (!mod) { hr::log::warn("GPU overlays: d3dcompiler_47.dll not found - overlays stay on the CPU."); return false; }
     auto compile = reinterpret_cast<PFN_D3DCompileLocal>(GetProcAddress(mod, "D3DCompile"));
-    if (!compile) { HrLog::Warn("GPU overlays: D3DCompile missing - overlays stay on the CPU."); return false; }
+    if (!compile) { hr::log::warn("GPU overlays: D3DCompile missing - overlays stay on the CPU."); return false; }
 
     ComPtr<ID3DBlob> vsb, psb, err;
     HRESULT hr = compile(kHlsl, sizeof(kHlsl) - 1, "hr_overlay.hlsl", nullptr, nullptr, "VS", "vs_4_0", 0, 0, &vsb, &err);
     if (FAILED(hr) || !vsb) {
-        HrLog::Warn("GPU overlays: vertex shader did not compile" +
+        hr::log::warn("GPU overlays: vertex shader did not compile" +
                     std::string(err ? std::string(" (") + (const char *)err->GetBufferPointer() + ")" : "") + ".");
         return false;
     }
     err.Reset();
     hr = compile(kHlsl, sizeof(kHlsl) - 1, "hr_overlay.hlsl", nullptr, nullptr, "PS", "ps_4_0", 0, 0, &psb, &err);
     if (FAILED(hr) || !psb) {
-        HrLog::Warn("GPU overlays: pixel shader did not compile" +
+        hr::log::warn("GPU overlays: pixel shader did not compile" +
                     std::string(err ? std::string(" (") + (const char *)err->GetBufferPointer() + ")" : "") + ".");
         return false;
     }
     if (FAILED(dev_->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs_)) ||
         FAILED(dev_->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps_))) {
-        HrLog::Warn("GPU overlays: this GPU / driver rejected the shaders - overlays stay on the CPU.");
+        hr::log::warn("GPU overlays: this GPU / driver rejected the shaders - overlays stay on the CPU.");
         return false;
     }
 
@@ -182,7 +182,7 @@ int HrGpuOverlay::SetLayers(const HrGpuLayer *layers, int count) {
             td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
             if (FAILED(dev_->CreateTexture2D(&td, nullptr, &t.tex)) ||
                 FAILED(dev_->CreateShaderResourceView(t.tex.Get(), nullptr, &t.srv))) {
-                HrLog::Warn("GPU overlays: could not create a layer texture - overlays go back to the CPU.");
+                hr::log::warn("GPU overlays: could not create a layer texture - overlays go back to the CPU.");
                 failed_ = true;
                 return -1;
             }

@@ -817,7 +817,7 @@ void AudioPanel::ShowBuiltinMenu(int index) {
 void AudioPanel::RemoveBuiltin(int index) {
     if (index < 0 || index > 1 || slot_[index].removed) return;
     if (AddingBlocked("The list of audio sources")) return;
-    HrLog::Info(std::string("Audio Mixer: removing built-in source '") + (index == 0 ? "Microphone" : "Desktop Audio") + "'");
+    hr::log::info(std::string("Audio Mixer: removing built-in source '") + (index == 0 ? "Microphone" : "Desktop Audio") + "'");
     slot_[index].removed = true;
     (index == 0 ? state_.audio_mic_removed : state_.audio_sys_removed) = true;
     PushBuiltinVolumes();
@@ -828,7 +828,7 @@ void AudioPanel::RemoveBuiltin(int index) {
 void AudioPanel::RestoreBuiltin(int index) {
     if (index < 0 || index > 1 || !slot_[index].removed) return;
     if (AddingBlocked("The list of audio sources")) return;
-    HrLog::Info(std::string("Audio Mixer: adding built-in source '") + (index == 0 ? "Microphone" : "Desktop Audio") + "'");
+    hr::log::info(std::string("Audio Mixer: adding built-in source '") + (index == 0 ? "Microphone" : "Desktop Audio") + "'");
     slot_[index].removed = false;
     (index == 0 ? state_.audio_mic_removed : state_.audio_sys_removed) = false;
     PushBuiltinVolumes();
@@ -899,7 +899,7 @@ void AudioPanel::ShowChannelMenu(int index) {
 // sources
 // ---------------------------------------------------------------------------
 void AudioPanel::AddSource(const AudioSourceDef &def, bool persist) {
-    HrLog::Info("Audio Mixer: adding source '" + def.name + "' (" + def.kind + ")");
+    hr::log::info("Audio Mixer: adding source '" + def.name + "' (" + def.kind + ")");
     Channel ch;
     ch.id = def.id; ch.kind = def.kind; ch.name = wxString::FromUTF8(def.name);
     ch.target = def.target; ch.window_title = def.window_title;
@@ -915,7 +915,7 @@ void AudioPanel::AddSource(const AudioSourceDef &def, bool persist) {
 }
 
 void AudioPanel::RemoveSource(int index) {
-    HrLog::Info("Audio Mixer: removing source #" + std::to_string(index - 1));
+    hr::log::info("Audio Mixer: removing source #" + std::to_string(index - 1));
     if (index < 2 || index >= ChannelCount()) return;
     if (AddingBlocked("The list of audio sources")) return;
     Channel &ch = At(index);
@@ -960,7 +960,7 @@ bool AudioPanel::ConnectSource(Channel &ch, const AudioSourceDef &def) {
 
 void AudioPanel::BeginFileDecode(const AudioSourceDef &def) {
     if (!rec_.ffmpeg_found()) {
-        HrLog::Warn("Audio Mixer: ffmpeg not found - can't prepare '" + def.name + "'.");
+        hr::log::warn("Audio Mixer: ffmpeg not found - can't prepare '" + def.name + "'.");
         return;
     }
     wchar_t tmp[MAX_PATH] = {};
@@ -995,7 +995,7 @@ void AudioPanel::OnFileDecoded(const std::string &id, bool ok, const std::string
     for (Channel &ch : extras_) {
         if (ch.id != id) continue;
         if (!ok) {
-            HrLog::Warn("Audio Mixer: couldn't decode '" + NarrowOf(ch.name.ToStdWstring()) + "'.");
+            hr::log::warn("Audio Mixer: couldn't decode '" + NarrowOf(ch.name.ToStdWstring()) + "'.");
             ch.online = false;
             UpdateCardState(ch);
             return;

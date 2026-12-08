@@ -927,7 +927,7 @@ struct Pipeline {
                     if (!ok && !logged_mf_fail && recording.load(std::memory_order_relaxed) &&
                         writer_running.load(std::memory_order_relaxed)) {
                         logged_mf_fail = true;
-                        HrLog::Warn("Writer thread: the in-process encoder did not accept a frame (see the \"MF encoder\" "
+                        hr::log::warn("Writer thread: the in-process encoder did not accept a frame (see the \"MF encoder\" "
                                     "lines above) - that picture is skipped.");
                     } else if (ok) {
                         logged_mf_fail = false;
@@ -979,7 +979,7 @@ struct Pipeline {
                 if (!ok && !logged_write_fail && recording.load(std::memory_order_relaxed) &&
                     writer_running.load(std::memory_order_relaxed)) {
                     logged_write_fail = true;
-                    HrLog::Warn("Writer thread: writing a frame to the encoder's stdin pipe failed (the encoder "
+                    hr::log::warn("Writer thread: writing a frame to the encoder's stdin pipe failed (the encoder "
                                 "process has probably exited, or the disk is full) - frames are being discarded.");
                 } else if (ok) {
                     logged_write_fail = false;
@@ -987,10 +987,10 @@ struct Pipeline {
             }
         }
         } catch (const std::exception &e) {
-            HrLog::Error(std::string("Writer thread: uncaught exception (") + e.what() +
+            hr::log::error(std::string("Writer thread: uncaught exception (") + e.what() +
                          ") -- this pipeline is stopping instead of crashing the app.");
         } catch (...) {
-            HrLog::Error("Writer thread: uncaught unknown exception -- this pipeline is "
+            hr::log::error("Writer thread: uncaught unknown exception -- this pipeline is "
                          "stopping instead of crashing the app.");
         }
 
@@ -1366,7 +1366,7 @@ struct Pipeline {
                     was_recording = is_recording_now;
                     if (sw_ctx && g_libs.sw_fine_timer) g_libs.sw_fine_timer(sw_ctx, is_recording_now ? 1 : 0);   // 1 ms system timer only while recording
                     if (!is_recording_now && hitch_count > 0) {
-                        HrLog::Info("Capture hitches this recording: " + std::to_string(hitch_count) +
+                        hr::log::info("Capture hitches this recording: " + std::to_string(hitch_count) +
                                     " (worst " + std::to_string((long long)hitch_worst_ms) + " ms between two capture ticks)");
                     }
                     hitch_count = 0; hitch_logged = 0; hitch_worst_ms = 0.0; hitch_last_valid = false;
@@ -1401,7 +1401,7 @@ struct Pipeline {
                         if (gap_ms > hitch_worst_ms) hitch_worst_ms = gap_ms;
                         if (hitch_logged < 15) {
                             ++hitch_logged;
-                            HrLog::Warn("Capture hitch: " + std::to_string((long long)gap_ms) +
+                            hr::log::warn("Capture hitch: " + std::to_string((long long)gap_ms) +
                                         " ms between two capture ticks (expected ~" +
                                         std::to_string((long long)(frame_ns / 1000000)) + " ms); the capture call before it took " +
                                         std::to_string((long long)last_cap_ms) + " ms" +
@@ -1484,7 +1484,7 @@ struct Pipeline {
                 (c_x < 0 || c_y < 0 || c_x + c_w > src_w || c_y + c_h > src_h)) {
                 if (!warned_bad_crop) {
                     warned_bad_crop = true;
-                    HrLog::Warn("Capture crop " + std::to_string(c_w) + "x" + std::to_string(c_h) + " at " +
+                    hr::log::warn("Capture crop " + std::to_string(c_w) + "x" + std::to_string(c_h) + " at " +
                                 std::to_string(c_x) + "," + std::to_string(c_y) +
                                 " doesn't fit the captured frame " + std::to_string(src_w) + "x" +
                                 std::to_string(src_h) + " - clamping it (wrong monitor/size resolved?).");
@@ -1564,7 +1564,7 @@ struct Pipeline {
                         }
                         if (!logged_gpu_scale_) {
                             logged_gpu_scale_ = true;
-                            HrLog::Info("GPU path: desktop is now " + std::to_string(real_w) + "x" + std::to_string(real_h) +
+                            hr::log::info("GPU path: desktop is now " + std::to_string(real_w) + "x" + std::to_string(real_h) +
                                         " (recording was started at " + std::to_string(src_w) + "x" + std::to_string(src_h) +
                                         ") - the video processor scales it to " + std::to_string(gpu_enc_w) + "x" +
                                         std::to_string(gpu_enc_h) + " on the GPU (no CPU fallback).");
@@ -1573,7 +1573,7 @@ struct Pipeline {
                     if (!size_changed) logged_gpu_scale_ = false;
                     if (!hr_dx_gpu_enable(dx_ctx, gpu_enc_w, gpu_enc_h, bgra_buf.data())) {
                         gpu_failed = true;
-                        HrLog::Warn("GPU colour conversion unavailable on this adapter (D3D11 video "
+                        hr::log::warn("GPU colour conversion unavailable on this adapter (D3D11 video "
                                     "processor cannot do BGRA->NV12) -- using the CPU converter.");
                     } else if (hr_dx_gpu_ready(dx_ctx)) {
                         const size_t nv_need = (size_t)gpu_enc_w * gpu_enc_h * 3 / 2;
@@ -1590,7 +1590,7 @@ struct Pipeline {
             }
             if (!gpu_off_why.empty() && !logged_gpu_off_ && recording.load(std::memory_order_acquire)) {
                 logged_gpu_off_ = true;
-                HrLog::Info("GPU colour conversion is ON in settings but not used: " + gpu_off_why + ".");
+                hr::log::info("GPU colour conversion is ON in settings but not used: " + gpu_off_why + ".");
             }
 #endif
 
@@ -1616,9 +1616,9 @@ struct Pipeline {
                                                             fps_actual.load(std::memory_order_relaxed), gpu_layers_);
                         collected = true;
                     } catch (const std::exception &e) {
-                        HrLog::Error(std::string("Overlay layer collection threw (") + e.what() + ") -- using the CPU compositor.");
+                        hr::log::error(std::string("Overlay layer collection threw (") + e.what() + ") -- using the CPU compositor.");
                     } catch (...) {
-                        HrLog::Error("Overlay layer collection threw an unknown exception -- using the CPU compositor.");
+                        hr::log::error("Overlay layer collection threw an unknown exception -- using the CPU compositor.");
                     }
                     if (collected) {
                         int real_w = 0, real_h = 0;
@@ -1638,7 +1638,7 @@ struct Pipeline {
                             gpu_ov_pushed_ = !gpu_layers_.empty();
                             if (!logged_gpu_ov_) {
                                 logged_gpu_ov_ = true;
-                                HrLog::Info("Overlays: blended on the GPU (" + std::to_string(gpu_layers_.size()) +
+                                hr::log::info("Overlays: blended on the GPU (" + std::to_string(gpu_layers_.size()) +
                                             " layer(s), before the NV12 conversion) - no CPU compositing per frame.");
                             }
                         }
@@ -1650,7 +1650,7 @@ struct Pipeline {
                         gpu_ov_failed_ = true;
                         gpu_ov_pushed_ = false;
                         hr_dx_gpu_overlay_set(dx_ctx, nullptr, 0);
-                        HrLog::Warn("GPU overlay blending unavailable - overlays are composited on the CPU instead.");
+                        hr::log::warn("GPU overlay blending unavailable - overlays are composited on the CPU instead.");
                         continue;
                     }
                 } else if (gpu_ov_pushed_) {
@@ -1685,7 +1685,7 @@ struct Pipeline {
                     gpu_failed = true;
                     gpu_fail_transient = true;
                     gpu_retry_at = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-                    HrLog::Warn(std::string("GPU colour conversion failed at runtime -- falling back to the CPU converter") +
+                    hr::log::warn(std::string("GPU colour conversion failed at runtime -- falling back to the CPU converter") +
                                 (gpu_fail_count < 3 ? " (will retry the GPU path in 3 s)." : " for the rest of this recording."));
                     continue;
                 }
@@ -1708,7 +1708,7 @@ struct Pipeline {
                 // from the last real frame.
             } else if (ret == HR_DX_LOST) {
                 if (!logged_lost_) {
-                    HrLog::Warn(wgc_mode ? "Window capture lost (GPU reset) -- resetting"
+                    hr::log::warn(wgc_mode ? "Window capture lost (GPU reset) -- resetting"
                                          : "DXGI capture lost (display mode change, UAC prompt, or GPU reset) -- resetting");
                     logged_lost_ = true;
                 }
@@ -1722,11 +1722,11 @@ struct Pipeline {
                     const double reset_ms = std::chrono::duration<double, std::milli>(hitch_clock::now() - t_reset0).count();
                     last_reset_ms = reset_ms;
                     if (reset_ms >= 100.0)
-                        HrLog::Warn("DXGI reset took " + std::to_string((long long)reset_ms) + " ms (" +
+                        hr::log::warn("DXGI reset took " + std::to_string((long long)reset_ms) + " ms (" +
                                     (reset_ok ? "ok" : "failed") + ") - the capture thread was busy that long.");
                     if (!reset_ok) {
                         if (!logged_reset_fail_) {
-                            HrLog::Warn("DXGI reset failed (capture surface still unavailable - "
+                            hr::log::warn("DXGI reset failed (capture surface still unavailable - "
                                         "common right after the mode change that caused the loss, "
                                         "e.g. a game briefly holding exclusive fullscreen) -- will "
                                         "keep retrying once a second.");
@@ -1742,7 +1742,7 @@ struct Pipeline {
 #endif
                 frames_dropped.fetch_add(1, std::memory_order_relaxed);
             } else if (ret != HR_DX_OK) {
-                HrLog::Error("Capture pipeline stopped: dx_capture() returned a fatal error (ret=" + std::to_string(ret) + ")");
+                hr::log::error("Capture pipeline stopped: dx_capture() returned a fatal error (ret=" + std::to_string(ret) + ")");
                 running.store(false);
                 break;
             } else {
@@ -1828,10 +1828,10 @@ struct Pipeline {
                                                          overlays_snapshot,
                                                          fps_actual.load(std::memory_order_relaxed));
                         } catch (const std::exception &e) {
-                            HrLog::Error(std::string("Overlay compositing threw (") + e.what() +
+                            hr::log::error(std::string("Overlay compositing threw (") + e.what() +
                                          ") -- this frame's overlays were skipped, recording continues.");
                         } catch (...) {
-                            HrLog::Error("Overlay compositing threw an unknown exception -- this frame's "
+                            hr::log::error("Overlay compositing threw an unknown exception -- this frame's "
                                          "overlays were skipped, recording continues.");
                         }
                         // The live preview reads nv12_buf (the clean GPU frame).
@@ -1919,10 +1919,10 @@ struct Pipeline {
                         overlay_compositor.Apply(frame, eff_w, eff_h, (int)frame_pitch, overlays_snapshot,
                                                   fps_actual.load(std::memory_order_relaxed), pristine);
                     } catch (const std::exception &e) {
-                        HrLog::Error(std::string("Overlay compositing threw (") + e.what() +
+                        hr::log::error(std::string("Overlay compositing threw (") + e.what() +
                                      ") -- this frame's overlays were skipped, recording continues.");
                     } catch (...) {
-                        HrLog::Error("Overlay compositing threw an unknown exception -- this frame's "
+                        hr::log::error("Overlay compositing threw an unknown exception -- this frame's "
                                      "overlays were skipped, recording continues.");
                     }
                 }
@@ -2081,11 +2081,11 @@ struct Pipeline {
 #endif
         }
         } catch (const std::exception &e) {
-            HrLog::Error(std::string("Capture thread: uncaught exception (") + e.what() +
+            hr::log::error(std::string("Capture thread: uncaught exception (") + e.what() +
                          ") -- this pipeline is stopping instead of crashing the app.");
             running.store(false, std::memory_order_relaxed);
         } catch (...) {
-            HrLog::Error("Capture thread: uncaught unknown exception -- this pipeline is "
+            hr::log::error("Capture thread: uncaught unknown exception -- this pipeline is "
                          "stopping instead of crashing the app.");
             running.store(false, std::memory_order_relaxed);
         }
@@ -2098,7 +2098,7 @@ struct Pipeline {
             unsigned long long acq = 0, skp = 0, prt = 0, ful = 0, gpf = 0;
             hr_dx_get_stats(dx_ctx, &acq, &skp, &prt, &ful, &gpf);
             if (acq > 0 || gpf > 0) {
-                HrLog::Info("Capture stats: DXGI frames " + std::to_string(acq) +
+                hr::log::info("Capture stats: DXGI frames " + std::to_string(acq) +
                             ", pointer-only (skipped, no copy) " + std::to_string(skp) +
                             ", partial readbacks " + std::to_string(prt) +
                             ", full readbacks " + std::to_string(ful) +
@@ -2109,7 +2109,7 @@ struct Pipeline {
         }
 #endif
         if (hitch_count > 0)
-            HrLog::Info("Capture hitches before this pipeline stopped: " + std::to_string(hitch_count) +
+            hr::log::info("Capture hitches before this pipeline stopped: " + std::to_string(hitch_count) +
                         " (worst " + std::to_string((long long)hitch_worst_ms) + " ms between two capture ticks)");
         // Signal writer thread to stop
         writer_running.store(false, std::memory_order_relaxed);
@@ -2160,7 +2160,7 @@ HR_EXPORT void* hr_pl_create(int w, int h, int fps,
         // DXGI/WinError docs) alongside the guess.
         char hres_buf[32];
         std::snprintf(hres_buf, sizeof(hres_buf), "0x%08lX", g_libs.dx_last_error ? g_libs.dx_last_error() : 0ul);
-        HrLog::Error(std::string("Pipeline create failed: dx_create() returned null, HRESULT ") + hres_buf +
+        hr::log::error(std::string("Pipeline create failed: dx_create() returned null, HRESULT ") + hres_buf +
                      " (DXGI desktop duplication init failed -- common causes: running over RDP/a virtual "
                      "display, a just-changed display mode, or insufficient permissions)");
         // Which adapters/outputs DXGI lists - tells a hybrid-GPU/virtual-display case from a plain refusal.
@@ -2177,7 +2177,7 @@ HR_EXPORT void* hr_pl_create(int w, int h, int fps,
                                "@" + std::to_string(ox) + "," + std::to_string(oy) + "]";
                 }
             }
-            HrLog::Error("DXGI layout (requested output " + std::to_string(output_idx) + "):" + lay);
+            hr::log::error("DXGI layout (requested output " + std::to_string(output_idx) + "):" + lay);
         }
         delete pl; return nullptr;
     }
@@ -2194,7 +2194,7 @@ HR_EXPORT void* hr_pl_create(int w, int h, int fps,
 
     pl->sw_ctx = g_libs.sw_create();
     if (!pl->sw_ctx) {
-        HrLog::Error("Pipeline create failed: sw_create() (frame pacing/stopwatch) returned null");
+        hr::log::error("Pipeline create failed: sw_create() (frame pacing/stopwatch) returned null");
         g_libs.dx_destroy(pl->dx_ctx); delete pl; return nullptr;
     }
 
@@ -2234,7 +2234,7 @@ HR_EXPORT void* hr_pl_create_window(int w, int h, int fps, intptr_t pipe_fd, int
 
     pl->sw_ctx = g_libs.sw_create();
     if (!pl->sw_ctx) {
-        HrLog::Error("Pipeline create failed: sw_create() (frame pacing/stopwatch) returned null");
+        hr::log::error("Pipeline create failed: sw_create() (frame pacing/stopwatch) returned null");
         HrWgcDestroy(src);
         delete pl;
         return nullptr;
@@ -2295,7 +2295,7 @@ HR_EXPORT void hr_pl_destroy(void* handle) {
             pl->writer_thread.join();
         } else {
             // Force detach if stuck.
-            HrLog::Error("Pipeline destroy: writer thread did not stop in time - handing off cleanup to it instead of leaking Pipeline forever");
+            hr::log::error("Pipeline destroy: writer thread did not stop in time - handing off cleanup to it instead of leaking Pipeline forever");
             bool was_off = false;
             if (pl->handed_off.compare_exchange_strong(was_off, true, std::memory_order_release))
                 g_handed_off_pipelines.fetch_add(1, std::memory_order_acq_rel);
@@ -2318,7 +2318,7 @@ HR_EXPORT void hr_pl_destroy(void* handle) {
         } else {
             // Force detach if stuck - see the writer-thread branch above
             // for why handed_off is set right here rather than afterward.
-            HrLog::Error("Pipeline destroy: capture thread did not stop in time - handing off cleanup to it instead of leaking Pipeline forever");
+            hr::log::error("Pipeline destroy: capture thread did not stop in time - handing off cleanup to it instead of leaking Pipeline forever");
             bool was_off = false;
             if (pl->handed_off.compare_exchange_strong(was_off, true, std::memory_order_release))
                 g_handed_off_pipelines.fetch_add(1, std::memory_order_acq_rel);
@@ -2387,7 +2387,7 @@ HR_EXPORT int hr_pl_start(void* handle) {
         real_w <= kMaxReasonableDim && real_h <= kMaxReasonableDim) {
         pl->src_w = real_w; pl->src_h = real_h;
     } else if (real_w > kMaxReasonableDim || real_h > kMaxReasonableDim) {
-        HrLog::Warn("Pipeline start: dx_get_size() returned an unreasonable size (" +
+        hr::log::warn("Pipeline start: dx_get_size() returned an unreasonable size (" +
                     std::to_string(real_w) + "x" + std::to_string(real_h) +
                     ") -- ignoring it and keeping the previous " +
                     std::to_string(pl->src_w) + "x" + std::to_string(pl->src_h));
@@ -2439,7 +2439,7 @@ HR_EXPORT void hr_pl_stop(void* handle) {
         if (finished) {
             pl->capture_thread.join();
         } else {
-            HrLog::Error("Pipeline stop: capture thread did not stop in time - handing off "
+            hr::log::error("Pipeline stop: capture thread did not stop in time - handing off "
                          "cleanup to it instead of leaking Pipeline forever");
             bool was_off = false;
             if (pl->handed_off.compare_exchange_strong(was_off, true, std::memory_order_release))
@@ -2459,7 +2459,7 @@ HR_EXPORT void hr_pl_stop(void* handle) {
         if (finished) {
             pl->writer_thread.join();
         } else {
-            HrLog::Error("Pipeline stop: writer thread did not stop in time - handing off "
+            hr::log::error("Pipeline stop: writer thread did not stop in time - handing off "
                          "cleanup to it instead of leaking Pipeline forever");
             bool was_off = false;
             if (pl->handed_off.compare_exchange_strong(was_off, true, std::memory_order_release))
@@ -2659,7 +2659,7 @@ HR_EXPORT int hr_pl_end_recording_segment(void* handle, int timeout_ms) {
     bool done = pl->finish_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : 3000),
         [pl] { return pl->pending_close_done.load(std::memory_order_acquire); });
     if (!done) {
-        HrLog::Warn("Pipeline: writer thread didn't close the previous recording's pipe in time "
+        hr::log::warn("Pipeline: writer thread didn't close the previous recording's pipe in time "
                     "(it may be stuck writing) - the ffmpeg process for it likely won't finalize cleanly yet, "
                     "still waiting for it in the background.");
         // (recordings always took the full ~30s "still finalizing" / "force-stopping" path above

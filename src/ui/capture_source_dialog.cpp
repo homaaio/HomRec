@@ -636,9 +636,9 @@ bool ShowCaptureSourceDialog(wxWindow *parent, AppState &state, const ThemeColor
             // current working values and read the result back.
             AppState scratch = state;
             work.ApplyTo(scratch);
-            HrLog::Info("UI: window picker opened (capture source dialog)");
+            hr::log::info("UI: window picker opened (capture source dialog)");
             ShowWindowPickerDialog(parent_hwnd, wxGetInstance(), scratch);
-            HrLog::Info("UI: window picker closed -> capture_mode=" + HrCaptureModeToStr(scratch.capture_mode) +
+            hr::log::info("UI: window picker closed -> capture_mode=" + HrCaptureModeToStr(scratch.capture_mode) +
                         ", window='" + scratch.capture_window_title + "'");
             work = Src::From(scratch);
             continue;

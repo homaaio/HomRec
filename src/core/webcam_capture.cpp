@@ -231,7 +231,7 @@ HrWebcamCapture::~HrWebcamCapture() {
             if (finished) {
                 impl_->thread.join();
             } else {
-                HrLog::Error("Webcam overlay: capture thread did not stop in time "
+                hr::log::error("Webcam overlay: capture thread did not stop in time "
                              "(camera driver stuck, or the device was removed mid-capture) "
                              "- handing off cleanup to it instead of freezing here.");
                 impl_->handed_off.store(true, std::memory_order_release);

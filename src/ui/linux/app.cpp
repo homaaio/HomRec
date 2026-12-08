@@ -22,7 +22,7 @@ public:
         hr::platform::EnsureDir(hr::platform::ConfigDir());
         checker_ = std::make_unique<wxSingleInstanceChecker>();
         if (!checker_->Create("homrec-" + wxGetUserId() + ".lock", wxString::FromUTF8(hr::platform::ConfigDir()))) {
-            HrLog::Warn("Single-instance check could not be created - starting anyway.");
+            hr::log::warn("Single-instance check could not be created - starting anyway.");
         } else if (checker_->IsAnotherRunning()) {
             wxMessageBox("HomRec is already running.", "HomRec", wxOK | wxICON_INFORMATION);
             return false;

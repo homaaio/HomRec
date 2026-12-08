@@ -292,11 +292,11 @@ static bool _launch_win(FfmpegCtx *ctx, const std::wstring &cmdline) {
                         char st_hex[16];
                         std::snprintf(st_hex, sizeof(st_hex), "0x%08lX", (unsigned long)last_status);
                         if (applied)
-                            HrLog::Info("Recording: ffmpeg GPU priority lowered (below normal) " + std::to_string(waited_ms) +
+                            hr::log::info("Recording: ffmpeg GPU priority lowered (below normal) " + std::to_string(waited_ms) +
                                         " ms after launch (the first try was refused with NTSTATUS " +
                                         std::string(st_hex) + ": ffmpeg had not opened the GPU yet) - the game gets the GPU first.");
                         else if (!exited)
-                            HrLog::Warn("Recording: ffmpeg GPU priority could NOT be lowered even after " +
+                            hr::log::warn("Recording: ffmpeg GPU priority could NOT be lowered even after " +
                                         std::to_string(waited_ms) + " ms of retries (NTSTATUS " + std::string(st_hex) +
                                         ") - recording as usual.");
                     }).detach();
@@ -815,12 +815,12 @@ HR_EXPORT int hr_ff_start(void *handle) {
     ctx->audio_active = false;
     if (ctx->audio_rate > 0 && ctx->pipe_input && !ctx->gpu_capture) {
         if (_create_audio_pipe(ctx)) ctx->audio_active = true;
-        else HrLog::Warn("Recording: could not create the audio pipe for ffmpeg - audio will be merged after Stop instead.");
+        else hr::log::warn("Recording: could not create the audio pipe for ffmpeg - audio will be merged after Stop instead.");
     }
     ctx->overlay_active = false;
     if (ctx->overlay_w > 0 && ctx->overlay_h > 0 && ctx->gpu_capture) {
         if (_create_overlay_pipe(ctx)) ctx->overlay_active = true;
-        else HrLog::Warn("Recording: could not create the overlay pipe for ffmpeg ddagrab.");
+        else hr::log::warn("Recording: could not create the overlay pipe for ffmpeg ddagrab.");
     }
 #endif
     std::wstring cmdline = _build_cmdline(ctx);

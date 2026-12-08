@@ -264,7 +264,7 @@ private:
                 return;
             }
             state_.active_preset_name = "default";
-            HrLog::Info("Preset: reloaded the active config (homrec.hrc).");
+            hr::log::info("Preset: reloaded the active config (homrec.hrc).");
         } else {
             // Explicit, interactive click on a preset the user picked themselves - same trust level as
             // the manual "Import Settings..." menu item, so custom_ffmpeg_args is allowed through (see
@@ -278,7 +278,7 @@ private:
             // startup, and presets\ itself is never read at startup on its own.
             std::wstring active_path = HrcConfig::ResolveSettingsPath(state_);
             if (!HrcConfig::Save(state_, active_path)) {
-                HrLog::Error("Preset: switched in-session but couldn't persist to the active config file.");
+                hr::log::error("Preset: switched in-session but couldn't persist to the active config file.");
             }
             {
                 std::string base(e.display_name.ToUTF8());
@@ -287,7 +287,7 @@ private:
                 }
                 state_.active_preset_name = base;
             }
-            HrLog::Info("Preset: switched to " + std::string(e.display_name.ToUTF8()));
+            hr::log::info("Preset: switched to " + std::string(e.display_name.ToUTF8()));
         }
         switched_ = true;
         EndModal(wxID_OK);
@@ -311,7 +311,7 @@ private:
             }
         }
         if (HrcConfig::Save(state_, path)) {
-            HrLog::Info("Preset: saved current settings as " + std::string(name.begin(), name.end()));
+            hr::log::info("Preset: saved current settings as " + std::string(name.begin(), name.end()));
             RefreshList();
         } else {
             wxMessageBox("Couldn't write that preset file.", "Save Current As...", wxOK | wxICON_ERROR, this);
@@ -337,7 +337,7 @@ private:
             dest = std::wstring(kPresetsDir) + kSlash + base + L" (" + std::to_wstring(n++) + L").hrc";
         }
         if (CopyNew(src, dest)) {
-            HrLog::Info("Preset: added " + std::string(dlg.GetPath().ToUTF8()));
+            hr::log::info("Preset: added " + std::string(dlg.GetPath().ToUTF8()));
             RefreshList();
         } else {
             wxMessageBox("Couldn't copy that file into the presets folder.", "Add Existing Preset",
@@ -360,7 +360,7 @@ private:
             return;
         }
         if (DeleteIt(e.path)) {
-            HrLog::Info("Preset: removed " + std::string(e.display_name.ToUTF8()));
+            hr::log::info("Preset: removed " + std::string(e.display_name.ToUTF8()));
             RefreshList();
         } else {
             wxMessageBox("Couldn't delete that file.", "Remove Preset", wxOK | wxICON_ERROR, this);

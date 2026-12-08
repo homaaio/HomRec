@@ -169,11 +169,11 @@ int TruncateAllLogs(std::vector<std::wstring> *names) {
 
 }  // namespace HrLogPaths
 
-// ---- HrLog -----------------------------------------------------------------------------------
+// ---- hr::log ---------------------------------------------------------------------------------
 
-namespace HrLog {
+namespace hr::log {
 
-void Write(const char *level, const std::string &message) {
+void write(const char *level, const std::string &message) {
     std::lock_guard<std::mutex> lock(LogMutex());
     const std::wstring path = HrLogPaths::LogFilePath(L"homrec.log");
     HrLogPaths::CapFileSize(path, 5 * 1024 * 1024);
@@ -182,7 +182,7 @@ void Write(const char *level, const std::string &message) {
     f << "[" << Stamp() << "] [" << (level ? level : "INFO") << "] " << message << "\n";
 }
 
-}  // namespace HrLog
+}  // namespace hr::log
 
 // ---- HrPluginLog -----------------------------------------------------------------------------
 
@@ -266,7 +266,7 @@ bool IsEnabled() { return g_enabled.load(); }
 void Write(const char *level, const std::string &message, bool mirror) {
     const std::string lv = level ? level : "INFO";
     if (g_enabled.load()) AppendLine(level, message);
-    if (mirror || lv == "WARN" || lv == "ERROR") HrLog::Write(level, message);
+    if (mirror || lv == "WARN" || lv == "ERROR") hr::log::write(level, message);
 }
 
 // PRETTY_NAME from /etc/os-release ("Ubuntu 24.04.1 LTS"), "unknown" when the file is not there.

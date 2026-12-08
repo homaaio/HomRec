@@ -183,7 +183,7 @@ MainFrame::MainFrame()
     ApplyThemeColours();
     SetupDocking();
     ApplyLanguageText();
-    HrLog::Info("HomRec " HR_APP_VERSION " (Linux) started");
+    hr::log::info("HomRec " HR_APP_VERSION " (Linux) started");
 
     if (state_.always_on_top) ToggleWindowStyle(wxSTAY_ON_TOP);
 
@@ -216,7 +216,7 @@ void MainFrame::LoadState() {
     }
     if (!have_hrc) {
         state_.first_launch = true;
-        HrLog::Info("First launch: no settings file yet.");
+        hr::log::info("First launch: no settings file yet.");
     }
     HrcConfig::LoadOverlaysOnly(state_.overlays, HrcConfig::kOverlaysAutosavePath);
 
@@ -235,7 +235,7 @@ void MainFrame::PersistSettings() {
 
 void MainFrame::OnClose(wxCloseEvent &evt) {
     PersistSettings();
-    HrLog::Info("HomRec closed");
+    hr::log::info("HomRec closed");
     evt.Skip();   // the default handler destroys the window
 }
 
@@ -561,7 +561,7 @@ void MainFrame::SetupDocking() {
     if (!state_.ui_layout.empty()) {
         const wxString persp = HexDecodeUtf8(state_.ui_layout);
         if (persp.empty() || !aui_.LoadPerspective(persp, false)) {
-            HrLog::Warn("Saved panel layout couldn't be restored - using the default layout.");
+            hr::log::warn("Saved panel layout couldn't be restored - using the default layout.");
             aui_.LoadPerspective(default_perspective_, false);
         }
     }
@@ -710,9 +710,9 @@ void MainFrame::ExportSettings() {
     if (dlg.ShowModal() != wxID_OK) return;
     const std::string logPath = dlg.GetPath().ToUTF8().data();
     if (HrcConfig::Save(state_, HrWide(logPath))) {
-        HrLog::Info("Exported settings to " + logPath);
+        hr::log::info("Exported settings to " + logPath);
     } else {
-        HrLog::Error("Failed to export settings to " + logPath);
+        hr::log::error("Failed to export settings to " + logPath);
         wxMessageBox("Couldn't write that file.", "Export Settings", wxOK | wxICON_ERROR, this);
     }
 }
@@ -738,12 +738,12 @@ void MainFrame::ImportSettings() {
     if (dlg.ShowModal() != wxID_OK) return;
     const std::string logPath = dlg.GetPath().ToUTF8().data();
     if (HrcConfig::Load(state_, HrWide(logPath))) {
-        HrLog::Info("Imported settings from " + logPath);
+        hr::log::info("Imported settings from " + logPath);
         AfterSettingsChanged();
         PersistSettings();
         wxMessageBox("Settings imported.", "Import Settings", wxOK | wxICON_INFORMATION, this);
     } else {
-        HrLog::Error("Failed to import settings from " + logPath);
+        hr::log::error("Failed to import settings from " + logPath);
         wxMessageBox("Couldn't read that file.", "Import Settings", wxOK | wxICON_ERROR, this);
     }
 }

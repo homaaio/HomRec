@@ -228,7 +228,7 @@ struct WasapiStream {
     void log_stats(const char *who) const {
         if (!stat_pad_events && !stat_trim_events && !stat_discontinuities) return;
         const double r = rate > 0 ? (double)rate : 48000.0;
-        HrLog::Info(std::string("Audio sync (") + who + "): kept on the wall clock - " +
+        hr::log::info(std::string("Audio sync (") + who + "): kept on the wall clock - " +
                     std::to_string(stat_pad_events) + " gap(s) filled with " +
                     std::to_string((long long)(stat_padded_frames * 1000.0 / r)) + " ms of silence, " +
                     std::to_string(stat_trim_events) + " surplus trim(s) of " +
@@ -587,9 +587,9 @@ static void mic_worker(AudioState* st)
         // here would just add a second, redundant delay on top of it.
     }
     } catch (const std::exception &e) {
-        HrLog::Error(std::string("Mic capture thread: uncaught exception (") + e.what() + ")");
+        hr::log::error(std::string("Mic capture thread: uncaught exception (") + e.what() + ")");
     } catch (...) {
-        HrLog::Error("Mic capture thread: uncaught unknown exception");
+        hr::log::error("Mic capture thread: uncaught unknown exception");
     }
 }
 
@@ -647,9 +647,9 @@ static void sys_worker(AudioState* st)
         // See matching comment in mic_worker() above.
     }
     } catch (const std::exception &e) {
-        HrLog::Error(std::string("System-audio capture thread: uncaught exception (") + e.what() + ")");
+        hr::log::error(std::string("System-audio capture thread: uncaught exception (") + e.what() + ")");
     } catch (...) {
-        HrLog::Error("System-audio capture thread: uncaught unknown exception");
+        hr::log::error("System-audio capture thread: uncaught unknown exception");
     }
 }
 
@@ -1346,9 +1346,9 @@ void live_thread(LiveSession *L)
         while (WaitForSingleObject(L->stop_ev, 20) == WAIT_TIMEOUT) live_tick(L, false);
         live_tick(L, true);                                 // everything still buffered goes out
     } catch (const std::exception &e) {
-        HrLog::Error(std::string("Audio live mixer: uncaught exception (") + e.what() + ")");
+        hr::log::error(std::string("Audio live mixer: uncaught exception (") + e.what() + ")");
     } catch (...) {
-        HrLog::Error("Audio live mixer: uncaught unknown exception");
+        hr::log::error("Audio live mixer: uncaught unknown exception");
     }
 }
 
@@ -1363,7 +1363,7 @@ long long live_end()
     const long long frames = (long long)L->mixer.frames_out();
     if (L->mixer.frames_padded() || L->mixer.frames_dropped()) {
         const double r = L->rate ? (double)L->rate : 48000.0;
-        HrLog::Info("Audio live mixer: a source fell behind - " +
+        hr::log::info("Audio live mixer: a source fell behind - " +
                     std::to_string((long long)(L->mixer.frames_padded() * 1000.0 / r)) + " ms of silence inserted, " +
                     std::to_string((long long)(L->mixer.frames_dropped() * 1000.0 / r)) + " ms of late audio dropped.");
     }
@@ -1435,9 +1435,9 @@ HR_EXPORT int hr_audio_live_start(HrAudioSinkFn sink, void *user, int out_rate, 
         g_live = L.release();
         return 1;
     } catch (const std::exception &e) {
-        HrLog::Error(std::string("Audio live mixer: could not start (") + e.what() + ")");
+        hr::log::error(std::string("Audio live mixer: could not start (") + e.what() + ")");
     } catch (...) {
-        HrLog::Error("Audio live mixer: could not start (unknown exception)");
+        hr::log::error("Audio live mixer: could not start (unknown exception)");
     }
     return 0;
 }

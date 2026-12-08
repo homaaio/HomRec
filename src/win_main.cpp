@@ -65,7 +65,7 @@ public:
 
     int OnExit() override {
         if (!hr_pl_wait_all_detached(5000)) {
-            HrLog::Error("Shutdown: a capture pipeline still hadn't finished cleaning up after "
+            hr::log::error("Shutdown: a capture pipeline still hadn't finished cleaning up after "
                          "5s - closing anyway. If this keeps happening, it may show up as a "
                          "crash right around app close.");
         }

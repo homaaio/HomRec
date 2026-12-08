@@ -573,7 +573,7 @@ const OverlayCompositor::CachedLayer *OverlayCompositor::GetOrRenderImage(size_t
             if (RenderImageBgraNative(wpath, src.native_bgra, src.native_w, src.native_h)) {
                 src.valid = true;
             } else {
-                HrLog::Warn(std::string("Overlay: couldn't decode image '") + ov.image_path + "'");
+                hr::log::warn(std::string("Overlay: couldn't decode image '") + ov.image_path + "'");
             }
         }
     }
@@ -645,7 +645,7 @@ const OverlayCompositor::CachedLayer *OverlayCompositor::GetOrRenderGif(size_t i
                 src.start_time = std::chrono::steady_clock::now();
             }
             if (!src.valid) {
-                HrLog::Warn(std::string("Overlay: couldn't decode GIF '") + ov.image_path + "'");
+                hr::log::warn(std::string("Overlay: couldn't decode GIF '") + ov.image_path + "'");
             }
         }
     }
@@ -708,7 +708,7 @@ const OverlayCompositor::CachedLayer *OverlayCompositor::GetOrRenderWebcam(size_
         // frame rate) or the device never came up at all.
         if (!src.have_layer && src.capture && !src.capture->IsAlive() && !src.warned_dead) {
             src.warned_dead = true;
-            HrLog::Warn(std::string("Overlay: couldn't open webcam '") + ov.webcam_name +
+            hr::log::warn(std::string("Overlay: couldn't open webcam '") + ov.webcam_name +
                         "' (index " + std::to_string(ov.webcam_index) + ")");
         }
         return src.have_layer ? &src.layer : nullptr;
@@ -816,7 +816,7 @@ const OverlayCompositor::CachedLayer *OverlayCompositor::GetOrRenderWindow(size_
                 src.retry_at = now + std::chrono::seconds(2);
                 if (!src.warned) {
                     src.warned = true;
-                    HrLog::Warn("Window layer: the window itself can't be captured right now - cutting it out of "
+                    hr::log::warn("Window layer: the window itself can't be captured right now - cutting it out of "
                                 "the screen picture instead.");
                 }
             }
@@ -875,18 +875,18 @@ const OverlayCompositor::CachedLayer *OverlayCompositor::GetOrRenderInputOverlay
         MultiByteToWideChar(CP_UTF8, 0, ov.input_png_path, -1, wpng.data(), wlen);
 
         if (!RenderImageBgraNative(wpng, c.sheet_bgra, c.sheet_w, c.sheet_h)) {
-            HrLog::Warn(std::string("Input overlay: couldn't decode spritesheet '") + ov.input_png_path + "'");
+            hr::log::warn(std::string("Input overlay: couldn't decode spritesheet '") + ov.input_png_path + "'");
             return nullptr;
         }
         if (!c.layout.Load(ov.input_json_path)) {
-            HrLog::Warn(std::string("Input overlay: couldn't parse layout '") + ov.input_json_path + "'");
+            hr::log::warn(std::string("Input overlay: couldn't parse layout '") + ov.input_json_path + "'");
             return nullptr;
         }
         // Sanity-clamp the parsed canvas size before it's ever used to size an allocation.
         constexpr int kMaxOverlayCanvasDim = 8192;
         if (c.layout.width <= 0 || c.layout.height <= 0 ||
             c.layout.width > kMaxOverlayCanvasDim || c.layout.height > kMaxOverlayCanvasDim) {
-            HrLog::Warn(std::string("Input overlay: layout '") + ov.input_json_path +
+            hr::log::warn(std::string("Input overlay: layout '") + ov.input_json_path +
                         "' has an invalid or unreasonable canvas size -- ignoring it.");
             c.valid = false;
             return nullptr;
@@ -1084,7 +1084,7 @@ void OverlayCompositor::ForEachLayer(const std::vector<HrOverlayDesc> &overlays,
         } catch (const std::exception &e) {
             static bool warned_exc = false;
             if (!warned_exc) {
-                HrLog::Error(std::string("Overlay: rendering overlay #") + std::to_string(i) +
+                hr::log::error(std::string("Overlay: rendering overlay #") + std::to_string(i) +
                              " threw (" + e.what() + ") -- skipping it for this frame instead of "
                              "crashing the recording.");
                 warned_exc = true;
@@ -1092,7 +1092,7 @@ void OverlayCompositor::ForEachLayer(const std::vector<HrOverlayDesc> &overlays,
         } catch (...) {
             static bool warned_exc2 = false;
             if (!warned_exc2) {
-                HrLog::Error(std::string("Overlay: rendering overlay #") + std::to_string(i) +
+                hr::log::error(std::string("Overlay: rendering overlay #") + std::to_string(i) +
                              " threw an unknown exception -- skipping it for this frame instead of "
                              "crashing the recording.");
                 warned_exc2 = true;

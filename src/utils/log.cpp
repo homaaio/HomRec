@@ -18,9 +18,9 @@ std::mutex &LogMutex() {
 
 } // namespace
 
-namespace HrLog {
+namespace hr::log {
 
-void Write(const char *level, const std::string &message) {
+void write(const char *level, const std::string &message) {
     std::lock_guard<std::mutex> lock(LogMutex());
 
     // Every log file used to sit loose in <exe-dir> (homrec.log right next to the .exe).
@@ -37,4 +37,4 @@ void Write(const char *level, const std::string &message) {
     f << "[" << ts << "] [" << (level ? level : "INFO") << "] " << message << "\n";
 }
 
-} // namespace HrLog
+} // namespace hr::log

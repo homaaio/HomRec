@@ -109,7 +109,7 @@ wxString FindFile(Id id) {
 // One log line per problem (the cache asks for several sizes of the same icon).
 void LogOnce(const char *level, const std::string &key, const std::string &msg) {
     static std::set<std::string> seen;
-    if (seen.insert(key).second) HrLog::Write(level, msg);
+    if (seen.insert(key).second) hr::log::write(level, msg);
 }
 
 Entry &Load(Id id, int size) {

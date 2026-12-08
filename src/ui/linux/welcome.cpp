@@ -214,7 +214,7 @@ private:
         }
         state_.first_launch = false;
         const std::wstring target = HrcConfig::ResolveSettingsPath(state_);
-        if (!HrcConfig::Save(state_, target)) HrLog::Error("Welcome: couldn't save the settings file.");
+        if (!HrcConfig::Save(state_, target)) hr::log::error("Welcome: couldn't save the settings file.");
         if (target != HrcConfig::kDefaultSettingsPath) HrcConfig::Save(state_, HrcConfig::kDefaultSettingsPath);
     }
 

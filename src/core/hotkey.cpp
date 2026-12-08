@@ -122,7 +122,7 @@ static std::string _DescribeHotkeyCombo(UINT mod, UINT vk) {
 static void _RegisterHotkeyChecked(HWND hwnd, int id, UINT mod, UINT vk) {
     if (vk == 0) return; // an unparsed/blank binding - nothing to register
     if (!RegisterHotKey(hwnd, id, mod, vk)) {
-        HrLog::Warn("Hotkey: couldn't register " + _DescribeHotkeyCombo(mod, vk) +
+        hr::log::warn("Hotkey: couldn't register " + _DescribeHotkeyCombo(mod, vk) +
                     " - it's already bound to another HomRec hotkey or to another "
                     "running application. That hotkey won't respond until it's "
                     "changed to a combo that's actually free.");

@@ -300,7 +300,7 @@ HRESULT build_writer(MfEnc &e, bool with_manager) {
             p->SetUINT32(kCapBPictureCount, 0);
             p->SetUINT32(kCapLowLatencyMode, TRUE);
             HRESULT hc = cfg->SetTargetMediaType(stream, out_t.Get(), p.Get());
-            if (FAILED(hc)) HrLog::Warn("MF encoder: encoder parameters were rejected (" + hex(hc) + ") - using the encoder's defaults.");
+            if (FAILED(hc)) hr::log::warn("MF encoder: encoder parameters were rejected (" + hex(hc) + ") - using the encoder's defaults.");
         }
     }
 
@@ -322,7 +322,7 @@ HRESULT build_writer(MfEnc &e, bool with_manager) {
             e.audio_stream = astream;
             e.audio_ok = true;
         } else {
-            HrLog::Warn("MF encoder: the AAC audio stream could not be added (" + hex(ha) +
+            hr::log::warn("MF encoder: the AAC audio stream could not be added (" + hex(ha) +
                         ") - the audio will be merged after Stop instead.");
             // The sink writer may keep a half-added stream: rebuild once without audio so BeginWriting() is clean.
             e.audio_rate = 0;
@@ -373,7 +373,7 @@ bool submit(MfEnc &e, IMFMediaBuffer *buf, int64_t slot) {
         if (++e.consecutive_fail >= 5) {
             e.set_error("WriteSample failed " + hex(hr) + " repeatedly - the encoder stopped accepting frames");
             e.state.store(-1);
-            HrLog::Error("MF encoder: " + e.get_error());
+            hr::log::error("MF encoder: " + e.get_error());
         }
         return false;
     }
@@ -427,7 +427,7 @@ void write_audio_locked(MfEnc &e, const int16_t *pcm, size_t frames) {
     if (FAILED(hr)) {
         if (++e.audio_fail >= 20 && e.audio_ok) {
             e.audio_ok = false;     // stop trying; the video carries on
-            HrLog::Error("MF encoder: audio WriteSample failed " + hex(hr) + " repeatedly - the recording continues WITHOUT sound from here.");
+            hr::log::error("MF encoder: audio WriteSample failed " + hex(hr) + " repeatedly - the recording continues WITHOUT sound from here.");
         }
         return;
     }
@@ -471,7 +471,7 @@ void finalize_now(MfEnc &e) {
     std::unique_lock<std::timed_mutex> lk(e.wmu, std::chrono::seconds(10));
     if (!lk.owns_lock()) {
         e.set_error("the encoder is stuck in a write (writer lock busy for 10 s) - the .mp4 was not finalized");
-        HrLog::Error("MF encoder: " + e.get_error());
+        hr::log::error("MF encoder: " + e.get_error());
         e.state.store(-1);
         return;
     }
@@ -483,7 +483,7 @@ void finalize_now(MfEnc &e) {
     e.mgr.Reset();
     if (FAILED(hr)) {
         e.set_error("Finalize failed " + hex(hr) + " - the .mp4 may be unplayable");
-        HrLog::Error("MF encoder: " + e.get_error());
+        hr::log::error("MF encoder: " + e.get_error());
         e.state.store(-1);
     } else if (e.state.load() != -1) {
         e.state.store(3);
@@ -521,7 +521,7 @@ void hr_mf_destroy(void *h) {
                std::chrono::steady_clock::now() - t0 < std::chrono::seconds(10))
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         if (!e->fin_done.load(std::memory_order_acquire)) {
-            HrLog::Error("MF encoder: Finalize() did not return within 10 s - abandoning the output file; "
+            hr::log::error("MF encoder: Finalize() did not return within 10 s - abandoning the output file; "
                          "the stuck thread is left running.");
             e->fin_thread.detach();
             return;      // the thread still uses the writer / device: do not touch them from here
@@ -581,7 +581,7 @@ void hr_mf_write_audio(void *h, const int16_t *stereo, size_t frames) {
     std::unique_lock<std::timed_mutex> lk(e->wmu, std::chrono::milliseconds(250));
     if (!lk.owns_lock()) {
         if (!e->audio_lock_warned.exchange(true))
-            HrLog::Warn("MF encoder: the writer lock was busy for 250 ms - audio chunks are dropped while it stays busy.");
+            hr::log::warn("MF encoder: the writer lock was busy for 250 ms - audio chunks are dropped while it stays busy.");
         return;
     }
     if (!e->audio_ok || e->state.load() != 1) return;
@@ -612,7 +612,7 @@ int hr_mf_start(void *h, void *d3d11_device, int want_textures) {
     HRESULT hr = build_writer(*e, want_textures != 0 && d3d11_device != nullptr);
     if (FAILED(hr) && e->textures_ok == false && want_textures && d3d11_device) {
         // The D3D-aware writer could not be built - retry as a plain system-memory writer.
-        HrLog::Warn("MF encoder: could not build the writer with a D3D11 device manager (" + hex(hr) +
+        hr::log::warn("MF encoder: could not build the writer with a D3D11 device manager (" + hex(hr) +
                     ") - retrying with system-memory input only.");
         hr = build_writer(*e, false);
     }
@@ -627,12 +627,12 @@ int hr_mf_start(void *h, void *d3d11_device, int want_textures) {
     if (hw == 0) {
         // Only the (slow, CPU) Microsoft software encoder is available: ffmpeg's NVENC/QSV/AMF is better.
         e->set_error("no hardware H.264 encoder MFT available (only a software encoder was offered)");
-        HrLog::Warn("MF encoder: " + e->get_error() + " - using ffmpeg instead.");
+        hr::log::warn("MF encoder: " + e->get_error() + " - using ffmpeg instead.");
         e->writer.Reset();
         e->mgr.Reset();
         return 0;
     }
-    HrLog::Info("MF encoder: started (" + std::to_string(e->w) + "x" + std::to_string(e->h) + " @ " +
+    hr::log::info("MF encoder: started (" + std::to_string(e->w) + "x" + std::to_string(e->h) + " @ " +
                 std::to_string(e->fps) + " fps, " + std::to_string(e->kbps) + " kbps, encoder: " +
                 (name.empty() ? std::string(hw == 1 ? "hardware MFT" : "unknown MFT") : name) +
                 ", GPU textures " + (e->textures_ok ? "on" : "off") +
@@ -653,7 +653,7 @@ int hr_mf_write_sysmem(void *h, const uint8_t *nv12, int w, int h_px, int64_t sl
     if (w != e->w || h_px != e->h) {
         if (!e->size_warned) {
             e->size_warned = true;   // log once
-            HrLog::Warn("MF encoder: a " + std::to_string(w) + "x" + std::to_string(h_px) + " picture does not match the " +
+            hr::log::warn("MF encoder: a " + std::to_string(w) + "x" + std::to_string(h_px) + " picture does not match the " +
                         std::to_string(e->w) + "x" + std::to_string(e->h) + " encoder - skipped.");
         }
         return 0;
@@ -716,7 +716,7 @@ int hr_mf_write_texture(void *h, void *tex, int64_t slot) {
 
     // The texture path does not work with this encoder / driver.
     e->tex_broken.store(true);
-    HrLog::Warn("MF encoder: handing the GPU texture to the encoder failed (" + hex(hr) +
+    hr::log::warn("MF encoder: handing the GPU texture to the encoder failed (" + hex(hr) +
                 ") - switching to system-memory input for the rest of this recording.");
     if (e->real_pictures == 0) {
         // Nothing was written yet, so the writer can simply be rebuilt without the D3D manager.
@@ -749,7 +749,7 @@ int hr_mf_end(void *h, int64_t end_slot) {
         std::unique_lock<std::timed_mutex> lk(e->wmu, std::chrono::seconds(5));
         if (!lk.owns_lock()) {
             e->set_error("the encoder is stuck in a write (writer lock busy for 5 s) - the .mp4 was not finalized");
-            HrLog::Error("MF encoder: " + e->get_error());
+            hr::log::error("MF encoder: " + e->get_error());
             e->state.store(-1);
             e->fin_done.store(true, std::memory_order_release);   // hr_mf_wait() returns at once with an error
             return 0;
@@ -760,7 +760,7 @@ int hr_mf_end(void *h, int64_t end_slot) {
             fill_to(*e, end_slot - 1, 100000);               // hold the last picture to the real end of the timeline
             if (!e->have_last) {
                 e->set_error("no picture was recorded");
-                HrLog::Warn("MF encoder: the recording ended before the first picture - the file will be empty.");
+                hr::log::warn("MF encoder: the recording ended before the first picture - the file will be empty.");
             }
             e->state.store(2);
         }

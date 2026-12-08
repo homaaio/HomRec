@@ -963,7 +963,7 @@ HomRecMainFrame::HomRecMainFrame()
             char rec_codec[32] = {};
             if (hr_dx_recommend_codec(rec_codec, sizeof(rec_codec))) {
                 state_.video_codec = rec_codec;
-                HrLog::Info(std::string("First launch: auto-selected hardware encoder \"") +
+                hr::log::info(std::string("First launch: auto-selected hardware encoder \"") +
                             rec_codec + "\" (Settings > Video > Codec to change).");
             }
         }
@@ -1025,7 +1025,7 @@ HomRecMainFrame::HomRecMainFrame()
         ShowCodecHint(wxString(rec_->codec_fallback_note().c_str()));
     else if (rec_ && rec_->no_hw_encoder_found())
         ShowCodecHint(wxString::FromUTF8("No hardware video encoder found \xE2\x80\x94 recording uses the CPU."));
-    HrLog::Info("HomRec " HR_APP_VERSION " started");
+    hr::log::info("HomRec " HR_APP_VERSION " started");
 
     SetupTrayIcon();
     SetupHotkeys();
@@ -1033,7 +1033,7 @@ HomRecMainFrame::HomRecMainFrame()
     if (state_.instant_replay_enabled) {
         std::wstring err;
         if (!rec_->EnableInstantReplay(err)) {
-            HrLog::Error(std::string("Instant Replay: failed to start at launch - ") +
+            hr::log::error(std::string("Instant Replay: failed to start at launch - ") +
                          std::string(err.begin(), err.end()));
         }
     }
@@ -1704,7 +1704,7 @@ void HomRecMainFrame::SetupDocking() {
     if (!state_.ui_layout.empty()) {
         const wxString persp = HexDecodeUtf8(state_.ui_layout);
         if (persp.empty() || !aui_.LoadPerspective(persp, false)) {
-            HrLog::Warn("Saved panel layout couldn't be restored - using the default layout.");
+            hr::log::warn("Saved panel layout couldn't be restored - using the default layout.");
             aui_.LoadPerspective(default_perspective_, false);
         }
     }
@@ -2043,7 +2043,7 @@ void HomRecMainFrame::OnScheduleTimer(wxTimerEvent &) {
     if (!ParseScheduledTime(state_.scheduled_start_time, target_hh, target_mm)) {
         if (!schedule_parse_warned_) {
             schedule_parse_warned_ = true;
-            HrLog::Warn("Recording: scheduled_start_time (\"" + state_.scheduled_start_time +
+            hr::log::warn("Recording: scheduled_start_time (\"" + state_.scheduled_start_time +
                         "\") isn't a valid HH:MM time - scheduled start will never fire until it's fixed.");
         }
         return;
@@ -2065,7 +2065,7 @@ void HomRecMainFrame::OnScheduleTimer(wxTimerEvent &) {
     // trigger RequestStart() every second for the entire 12:00-12:01 minute.
     if (current_minute == target_buf && current_minute != schedule_last_matched_minute_) {
         schedule_last_matched_minute_ = current_minute;
-        HrLog::Info("Recording: scheduled start time (" + current_minute + ") reached - starting.");
+        hr::log::info("Recording: scheduled start time (" + current_minute + ") reached - starting.");
         RequestStart();
     }
 }
@@ -2113,7 +2113,7 @@ void HomRecMainFrame::DoStop() {
 }
 
 void HomRecMainFrame::HandleRecordingCrashed() {
-    HrLog::Error("Recording: stopping after the ffmpeg process ended unexpectedly.");
+    hr::log::error("Recording: stopping after the ffmpeg process ended unexpectedly.");
 
     // Same UI-side sequence DoStop() runs - the status dot/time/file label otherwise stay
     // stuck on whatever they last showed (see rec_-> crashed()'s doc comment for why that used
@@ -2159,7 +2159,7 @@ void HomRecMainFrame::OnRecordingFinalized() {
             // libx264 instead of leaving the user with a crash (RecordingController's
             // crash_needs_codec_fallback()).
             recording_codec_fallback_restart_ = false;
-            HrLog::Warn("Recording: the hardware encoder stopped in the first seconds - the part captured so "
+            hr::log::warn("Recording: the hardware encoder stopped in the first seconds - the part captured so "
                         "far was saved; continuing in a NEW file with software libx264.");
             rec_->ForceSoftwareEncoder();
             CallAfter([this]() {
@@ -2176,12 +2176,12 @@ void HomRecMainFrame::OnRecordingFinalized() {
             // Full-GPU (ddagrab) capture died - typically because a game switched the display mode (or
             // went fullscreen) while recording.
             recording_restart_after_crash_ = false;
-            HrLog::Warn("Recording: full-GPU capture stopped (display mode change?) - the part captured so far "
+            hr::log::warn("Recording: full-GPU capture stopped (display mode change?) - the part captured so far "
                         "was saved; continuing in a NEW file with the normal capture pipeline.");
             if (state_.gpu_capture_ddagrab) {
                 state_.gpu_capture_ddagrab = false;
                 PersistSettings();
-                HrLog::Warn("Settings: 'Full-GPU capture via ffmpeg ddagrab' was switched OFF and saved, because it "
+                hr::log::warn("Settings: 'Full-GPU capture via ffmpeg ddagrab' was switched OFF and saved, because it "
                             "cannot follow a display mode change (games). Tick it again in Settings > Video to retry.");
             }
             CallAfter([this]() {
@@ -2222,7 +2222,7 @@ void HomRecMainFrame::OnRecordingFinalized() {
             L"Saved to: " + WideFromNarrow(state_.output_folder);
 
         bool dont_show = summary_dont_show_again_;
-        HrLog::Info("UI: recording summary box opened");
+        hr::log::info("UI: recording summary box opened");
         bool open_folder = ShowCustomMessageBox(
             GetHWND(), wxGetInstance(), theme_,
             WideFromNarrow(lang_.Get("recording_saved")),
@@ -2436,13 +2436,13 @@ void HomRecMainFrame::ImportHrpPlugin() {
     }
 
     if (!CopyFileA(srcPath.c_str(), destPath.c_str(), FALSE)) {
-        HrLog::Error("Failed to import plugin from " + srcPath);
+        hr::log::error("Failed to import plugin from " + srcPath);
         wxMessageBox("Couldn't copy that file into the plugins folder.",
                      "Import Plugin", wxOK | wxICON_ERROR, this);
         return;
     }
 
-    HrLog::Info("Imported plugin from " + srcPath + " -> " + destPath);
+    hr::log::info("Imported plugin from " + srcPath + " -> " + destPath);
     // Extraction can take up to two minutes in the worst case (tar/PowerShell, see archive.cpp), so it runs on a
     // worker thread; only LoadPlugin() (Lua state) runs back on the UI thread.
     LuaPluginEngine *engine = plugins_.get();
@@ -2550,9 +2550,9 @@ void HomRecMainFrame::OpenCaptureSourceDialog() {
         return;
     }
     const int live = rec_raw_ ? rec_raw_->WindowSourceMode() : 0;
-    HrLog::Info("UI: capture source dialog opened");
+    hr::log::info("UI: capture source dialog opened");
     const bool changed = ShowCaptureSourceDialog(this, state_, theme_, lang_, live);
-    HrLog::Info(std::string("UI: capture source dialog closed -> ") + (changed ? "changed" : "unchanged") +
+    hr::log::info(std::string("UI: capture source dialog closed -> ") + (changed ? "changed" : "unchanged") +
                 ", capture_mode=" + HrCaptureModeToStr(state_.capture_mode));
     if (changed) {
         OnCaptureTargetChanged();
@@ -2566,7 +2566,7 @@ void HomRecMainFrame::RunSourceAction(int action) {
             // The Desktop layer's eye. Works during a recording too: SyncOverlays() picks it up on the next
             // tick (no pipeline rebuild needed).
             state_.desktop_visible = !state_.desktop_visible;
-            HrLog::Info(std::string("Desktop layer: ") + (state_.desktop_visible ? "shown" : "hidden"));
+            hr::log::info(std::string("Desktop layer: ") + (state_.desktop_visible ? "shown" : "hidden"));
             PersistSettings();
             break;
         default: return;
@@ -2596,7 +2596,7 @@ void HomRecMainFrame::SwitchToScene(const std::string &id) {
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     std::string name = id;
     for (const auto &sc : state_.scenes) if (sc.id == id) name = sc.name;
-    HrLog::Info("Scene: switched to \"" + name + "\" in " + std::to_string(ms) +
+    hr::log::info("Scene: switched to \"" + name + "\" in " + std::to_string(ms) +
                 " ms (file load + list swap on the UI thread; pictures are decoded afterwards on the capture thread if they are not cached)");
 }
 
@@ -2693,9 +2693,9 @@ void HomRecMainFrame::OnMenu(wxCommandEvent &evt) {
                 std::wstring wpath = dlg.GetPath().ToStdWstring();
                 std::string logPath = dlg.GetPath().ToUTF8().data();
                 if (HrcConfig::Save(state_, wpath)) {
-                    HrLog::Info("Exported settings to " + logPath);
+                    hr::log::info("Exported settings to " + logPath);
                 } else {
-                    HrLog::Error("Failed to export settings to " + logPath);
+                    hr::log::error("Failed to export settings to " + logPath);
                     wxMessageBox("Couldn't write that file.", "Export Settings", wxOK | wxICON_ERROR, this);
                 }
             }
@@ -2708,14 +2708,14 @@ void HomRecMainFrame::OnMenu(wxCommandEvent &evt) {
                 std::wstring wpath = dlg.GetPath().ToStdWstring();
                 std::string logPath = dlg.GetPath().ToUTF8().data();
                 if (HrcConfig::Load(state_, wpath)) {
-                    HrLog::Info("Imported settings from " + logPath);
+                    hr::log::info("Imported settings from " + logPath);
                     ApplyThemeColours();
                     ApplyLanguageText();
                     if (hotkey_handle_) { hr_hk_stop(hotkey_handle_); hr_hk_destroy(hotkey_handle_); hotkey_handle_ = nullptr; }
                     SetupHotkeys();
                     wxMessageBox("Settings imported.", "Import Settings", wxOK | wxICON_INFORMATION, this);
                 } else {
-                    HrLog::Error("Failed to import settings from " + logPath);
+                    hr::log::error("Failed to import settings from " + logPath);
                     wxMessageBox("Couldn't read that file.", "Import Settings", wxOK | wxICON_ERROR, this);
                 }
             }
@@ -2863,18 +2863,18 @@ void HomRecMainFrame::OnCheckForUpdates() {
     static std::atomic<bool> check_running{false};
     if (check_running.exchange(true)) return;
 
-    HrLog::Info("Update: checking for updates");
+    hr::log::info("Update: checking for updates");
     HrUpdate::CheckForUpdateAsync([this](HrUpdate::UpdateInfo info) {
         CallAfter([this, info]() {
             check_running = false;
             if (!info.checked_ok) {
-                HrLog::Warn("Update: check failed (network or GitHub response)");
+                hr::log::warn("Update: check failed (network or GitHub response)");
                 wxMessageBox("Couldn't check for updates - check your internet connection and try again.",
                              "Check for Updates", wxOK | wxICON_WARNING, this);
                 return;
             }
             if (!info.available) {
-                HrLog::Info("Update: already on the latest version");
+                hr::log::info("Update: already on the latest version");
                 wxMessageBox("You're on the latest version (" HR_APP_VERSION ").",
                              "Check for Updates", wxOK | wxICON_INFORMATION, this);
                 return;
@@ -2889,29 +2889,29 @@ void HomRecMainFrame::OnCheckForUpdates() {
                 int choice = wxMessageBox(msg, "Update Available", wxYES_NO | wxICON_INFORMATION, this);
                 if (choice != wxYES) return;
 
-                HrLog::Info("Update: downloading " + info.latest_version);
+                hr::log::info("Update: downloading " + info.latest_version);
                 std::wstring installer;
                 bool cancelled = false;
                 if (DownloadUpdateWithProgress(this, info, &installer, &cancelled)) {
                     if (HrUpdate::LaunchInstaller(installer)) {
-                        HrLog::Info("Update: installer started, closing HomRec");
+                        hr::log::info("Update: installer started, closing HomRec");
                         Close(true);
                     } else {
-                        HrLog::Error("Update: downloaded, but couldn't start the installer");
+                        hr::log::error("Update: downloaded, but couldn't start the installer");
                         wxMessageBox("The update was downloaded but the installer couldn't be started. "
                                      "Try again, or grab it from the release page.",
                                      "Update Available", wxOK | wxICON_ERROR, this);
                     }
                 } else if (cancelled) {
-                    HrLog::Info("Update: download cancelled by user");
+                    hr::log::info("Update: download cancelled by user");
                 } else {
-                    HrLog::Warn("Update: download failed");
+                    hr::log::warn("Update: download failed");
                     wxMessageBox("Couldn't download the update. Try again later, or grab it from the "
                                  "release page.", "Update Available", wxOK | wxICON_ERROR, this);
                 }
             } else {
                 if (!installed_copy) {
-                    HrLog::Info("Update: portable copy (no unins000.exe next to hr.exe), not running the installer");
+                    hr::log::info("Update: portable copy (no unins000.exe next to hr.exe), not running the installer");
                     msg += "This is a portable copy, so it can't update itself - download the new archive from the "
                            "release page and unpack it over this folder. Open the page in your browser?";
                 } else {
@@ -2988,7 +2988,7 @@ void HomRecMainFrame::OnStatsTimer(wxTimerEvent &) {
     // elapsed_seconds() excludes pauses. DoStop() sets stop_pending_, so this fires once.
     if (state_.recording && !stop_pending_ && state_.auto_stop_min > 0 && rec_ &&
         rec_->elapsed_seconds() >= state_.auto_stop_min * 60.0) {
-        HrLog::Info("Recording: auto-stop limit (" + std::to_string(state_.auto_stop_min) +
+        hr::log::info("Recording: auto-stop limit (" + std::to_string(state_.auto_stop_min) +
                     " min) reached - stopping.");
         DoStop();
         return;
@@ -3011,14 +3011,14 @@ void HomRecMainFrame::OnStatsTimer(wxTimerEvent &) {
         } else if (running && !auto_exe_running_) {
             auto_exe_running_ = true;
             if (!state_.recording && !stop_pending_) {
-                HrLog::Info("Auto-capture: " + state_.auto_capture_exe + " started - starting recording");
+                hr::log::info("Auto-capture: " + state_.auto_capture_exe + " started - starting recording");
                 auto_started_ = true;
                 RequestStart();
             }
         } else if (!running && auto_exe_running_) {
             auto_exe_running_ = false;
             if (auto_started_ && state_.recording && !stop_pending_) {
-                HrLog::Info("Auto-capture: " + state_.auto_capture_exe + " exited - stopping recording");
+                hr::log::info("Auto-capture: " + state_.auto_capture_exe + " exited - stopping recording");
                 DoStop();
             }
             auto_started_ = false;
@@ -3172,7 +3172,7 @@ void HomRecMainFrame::OnClose(wxCloseEvent &evt) {
     if (rec_ && rec_->instant_replay_enabled()) rec_->DisableInstantReplay();
     if (rec_) rec_->TeardownPreview();
     if (hotkey_handle_) { hr_hk_stop(hotkey_handle_); hr_hk_destroy(hotkey_handle_); hotkey_handle_ = nullptr; }
-    HrLog::Info("HomRec closing");
+    hr::log::info("HomRec closing");
     Destroy();
 }
 

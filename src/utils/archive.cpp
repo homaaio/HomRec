@@ -144,17 +144,17 @@ bool ExtractWithPowerShell(const std::string &archive_path, const std::string &d
 bool HrExtractArchive(const std::string &archive_path, const std::string &dest_dir) {
 #ifndef _WIN32
     (void)archive_path; (void)dest_dir;
-    HrLog::Error("HrExtractArchive: only implemented on Windows");
+    hr::log::error("HrExtractArchive: only implemented on Windows");
     return false;
 #else
     if (!CreateDirRecursive(dest_dir)) {
-        HrLog::Error("HrExtractArchive: couldn't create destination folder '" + dest_dir + "'");
+        hr::log::error("HrExtractArchive: couldn't create destination folder '" + dest_dir + "'");
         return false;
     }
     if (ExtractWithTar(archive_path, dest_dir)) return true;
     if (ExtractWithPowerShell(archive_path, dest_dir)) return true;
 
-    HrLog::Error("HrExtractArchive: failed to extract '" + archive_path +
+    hr::log::error("HrExtractArchive: failed to extract '" + archive_path +
                  "' (tried tar.exe and PowerShell Expand-Archive, both failed or unavailable)");
     return false;
 #endif

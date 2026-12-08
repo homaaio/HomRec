@@ -92,7 +92,7 @@ void Write(const char *level, const std::string &message, bool mirror) {
     const bool is_warn = level && (level[0] == 'W' || level[0] == 'E');
     // homrec.log keeps getting the lines it always got (and everything that is a problem), whatever the
     // wgc.log switch says - that switch only controls the dedicated file.
-    if (is_warn || mirror) HrLog::Write(level, message);
+    if (is_warn || mirror) hr::log::write(level, message);
     if (!g_enabled.load(std::memory_order_relaxed)) return;
     AppendLine(level, message);
 }

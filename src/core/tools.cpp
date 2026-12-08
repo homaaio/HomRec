@@ -278,7 +278,7 @@ HR_EXPORT int hr_build_codec_args_ex(const wchar_t* codec,
     if (is_nvenc) {
         int cq = 32 - (int)((quality < 0 ? 0 : (quality > 100 ? 100 : quality)) / 100.0 * 15);
         // -bf 0: with B-frames ffmpeg's resident memory was ~130 MB higher (1080p60 test: 326 vs 198 MB).
-        ss << L" -preset p5 -tune hq -rc vbr -cq " << cq << L" -b:v 0 -spatial_aq 1 -aq-strength 8 -bf 0 -g " << gop;
+        ss << L" -preset p4 -tune hq -rc vbr -cq " << cq << L" -b:v 0 -spatial_aq 1 -aq-strength 8 -bf 0 -g " << gop;
     } else if (is_qsv) {
         // This used to pass "-qp N".
         int w = enc_w > 0 ? enc_w : 1920;
@@ -380,7 +380,7 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
         if (GetFileAttributesExW(audio_file, GetFileExInfoStandard, &fad)) {
             const unsigned long long asz = ((unsigned long long)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
             if (asz <= 1024ull) {
-                HrLog::Error("Recording: the captured audio file is empty -- not merging it, the video is kept as it is.");
+                hr::log::error("Recording: the captured audio file is empty -- not merging it, the video is kept as it is.");
                 return 0;
             }
         }
@@ -400,7 +400,7 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
         swprintf(lb, sizeof(lb)/sizeof(lb[0]), L"%.3f / %.3f / %.3f", video_dur, audio_dur, real_elapsed_sec);
         std::wstring w = lb;
         std::string n(w.begin(), w.end());   // ASCII digits only
-        HrLog::Info("Recording: lengths before merge (video / audio / real, seconds) = " + n);
+        hr::log::info("Recording: lengths before merge (video / audio / real, seconds) = " + n);
     }
 
     std::wstring audio_pre;   // goes right before "-i audio_file"
@@ -425,7 +425,7 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
     const double stretch_ratio = (stretch && video_dur > 0.0) ? real_elapsed_sec / video_dur : 1.0;
     if (stretch) {
         swprintf(ratio_buf, sizeof(ratio_buf)/sizeof(ratio_buf[0]), L"%.6f", stretch_ratio);
-        HrLog::Warn("Recording: the encoded video came out shorter than the "
+        hr::log::warn("Recording: the encoded video came out shorter than the "
                     "real recording time (likely dropped frames from an overloaded "
                     "machine) - stretching it back to real speed before merging "
                     "audio, instead of cutting the audio down to match.");
@@ -477,7 +477,7 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
     // A problem with the extra .mp4 output must never cost the .mkv its audio: redo the merge without it
     // (the caller then falls back to the separate remux).
     if (mp4_in_pass && (!rr.ok() || !fexists(tmp) || !fexists(tmp_mp4))) {
-        HrLog::Warn("Recording: writing the .mkv and the .mp4 in one pass failed - redoing the merge for the .mkv alone.");
+        hr::log::warn("Recording: writing the .mkv and the .mp4 in one pass failed - redoing the merge for the .mkv alone.");
         DeleteFileW(tmp.c_str());
         DeleteFileW(tmp_mp4.c_str());
         mp4_in_pass = false;
@@ -492,11 +492,11 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
     if (stretch && (!rr.ok() || !fexists(tmp))) {
         DeleteFileW(tmp.c_str());
         if (stretch_ratio < 1.02) {
-            HrLog::Warn("Recording: fast timestamp retime wasn't accepted by ffmpeg - merging without it (the correction was under 2%).");
+            hr::log::warn("Recording: fast timestamp retime wasn't accepted by ffmpeg - merging without it (the correction was under 2%).");
             rr = RunResult{};
             run_cmd_ex(inputs + output_part(tmp, false, false), (DWORD)(timeout_sec * 1000.0), &rr);
         } else {
-            HrLog::Warn("Recording: fast timestamp retime wasn't accepted by ffmpeg - falling back to a full re-encode.");
+            hr::log::warn("Recording: fast timestamp retime wasn't accepted by ffmpeg - falling back to a full re-encode.");
             double re_timeout = 180.0;
             if (video_dur > 0.0 && video_dur * 2.0 > re_timeout) re_timeout = video_dur * 2.0;
             if (re_timeout > 6.0 * 3600.0) re_timeout = 6.0 * 3600.0;
@@ -509,7 +509,7 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
 
     if (!fexists(tmp)) { if (!tmp_mp4.empty()) DeleteFileW(tmp_mp4.c_str()); return 0; }
     if (!rr.ok()) {
-        HrLog::Error(rr.timed_out
+        hr::log::error(rr.timed_out
             ? "Recording: merging audio into the video timed out - keeping the video without audio "
               "(the separate audio file is kept so nothing is lost)."
             : "Recording: ffmpeg reported an error while merging audio - keeping the video without audio "
@@ -529,7 +529,7 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
             wchar_t lb[160];
             swprintf(lb, sizeof(lb)/sizeof(lb[0]), L"%.1f s instead of ~%.1f s", got, expect);
             std::wstring w = lb;
-            HrLog::Error("Recording: the merged file came out much shorter than the video (" +
+            hr::log::error("Recording: the merged file came out much shorter than the video (" +
                          std::string(w.begin(), w.end()) + ") -- keeping the original video without the audio "
                          "(the separate audio file is kept so nothing is lost).");
             DeleteFileW(tmp.c_str());
@@ -541,7 +541,7 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
     // Replace in one step - the old delete-then-move left NO video at all if the
     // move failed.
     if (!MoveFileExW(tmp.c_str(), video_file, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
-        HrLog::Error("Recording: couldn't replace the video with the merged file - keeping the original.");
+        hr::log::error("Recording: couldn't replace the video with the merged file - keeping the original.");
         DeleteFileW(tmp.c_str());
         if (!tmp_mp4.empty()) DeleteFileW(tmp_mp4.c_str());
         return 0;

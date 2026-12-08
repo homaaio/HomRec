@@ -71,6 +71,7 @@ extern "C" {
     int hr_dx_output_count(int adapter_idx);
     int hr_dx_output_desc(int adapter_idx, int output_idx, int *out_x, int *out_y,
                            int *out_w, int *out_h, char *name_buf, int name_buf_len);
+    int hr_dx_output_adapter(int output_idx, unsigned int *vendor_id, char *name_buf, int name_buf_len);
 
     // capture_ctl.cpp
     void *hr_ctl_create();
@@ -301,11 +302,11 @@ void HrRecoverCrashed(std::wstring folder, std::wstring ffmpeg) {
         const size_t dot = video.find_last_of(L'.');
         const std::wstring out = (dot == std::wstring::npos ? video : video.substr(0, dot)) + L"_recovered.mp4";
         if (ffmpeg.empty()) {
-            HrLog::Warn("Recovery: ffmpeg not found - the interrupted recording is left as it is: " + NarrowFromWide(video));
+            hr::log::warn("Recovery: ffmpeg not found - the interrupted recording is left as it is: " + NarrowFromWide(video));
         } else if (hr_remux_copy(ffmpeg.c_str(), video.c_str(), out.c_str())) {
-            HrLog::Info("Recovery: interrupted recording saved -> " + NarrowFromWide(out));
+            hr::log::info("Recovery: interrupted recording saved -> " + NarrowFromWide(out));
         } else {
-            HrLog::Warn("Recovery: could not repair " + NarrowFromWide(video) +
+            hr::log::warn("Recovery: could not repair " + NarrowFromWide(video) +
                         " (a classic .mp4 without its end is not readable) - the file is left as it is.");
         }
     }
@@ -376,11 +377,11 @@ void RecordingController::Initialize() {
         if (state_.hw_accel == "auto") {
             if (hr_probe_gpu(ffmpeg_path_.c_str(), enc_buf, 64)) {
                 hw_encoder_ = enc_buf;
-                HrLog::Info("Startup: GPU encoder available (" + NarrowFromWide(hw_encoder_) +
+                hr::log::info("Startup: GPU encoder available (" + NarrowFromWide(hw_encoder_) +
                             ") -- it is used only if it is selected in Settings > Video > Codec.");
             } else {
                 no_hw_encoder_found_ = true;
-                HrLog::Info("Startup: no working GPU encoder found (nvenc/qsv/amf all failed "
+                hr::log::info("Startup: no working GPU encoder found (nvenc/qsv/amf all failed "
                             "to probe) -- software encoding is heavier on CPU. If you have a GPU "
                             "that should support one of those, check its drivers and that this "
                             "ffmpeg build was compiled with that encoder.");
@@ -394,14 +395,14 @@ void RecordingController::Initialize() {
             wchar_t why[256] = {};
             if (!hr_probe_encoder(ffmpeg_path_.c_str(), want.c_str(), why, 256)) {
                 const std::string why_utf8 = NarrowFromWide(why);
-                HrLog::Warn("Startup: " + state_.video_codec + " does not work on this system (" +
+                hr::log::warn("Startup: " + state_.video_codec + " does not work on this system (" +
                             (why_utf8.empty() ? std::string("probe failed") : why_utf8) +
                             ") -- the codec stays as chosen (no automatic switch to libx264). "
                             "Update the GPU driver or pick another encoder in Settings > Video.");
                 codec_fallback_note_ = L"The hardware encoder " + want +
                                        L" does not work on this system \u2014 pick another encoder in Settings > Video.";
             } else {
-                HrLog::Info("Startup: hardware encoder available (" + state_.video_codec + ").");
+                hr::log::info("Startup: hardware encoder available (" + state_.video_codec + ").");
             }
         }
     }
@@ -472,12 +473,12 @@ static std::string HrLowImpactFlagsLine(const AppState &st) {
 // child has not opened its GPU yet) - ffmpeg_runner.cpp keeps retrying in the background and logs the final outcome.
 static void HrLogFfmpegGpuPriorityStart(bool applied_now) {
     if (applied_now) {
-        HrLog::Info("Recording: ffmpeg GPU priority lowered (below normal) - the game gets the GPU first.");
+        hr::log::info("Recording: ffmpeg GPU priority lowered (below normal) - the game gets the GPU first.");
         return;
     }
     char st_hex[16];
     std::snprintf(st_hex, sizeof(st_hex), "0x%08lX", (unsigned long)hr_gpu_sched_last_status());
-    HrLog::Info(std::string("Recording: ffmpeg GPU priority not accepted right after launch (NTSTATUS ") + st_hex +
+    hr::log::info(std::string("Recording: ffmpeg GPU priority not accepted right after launch (NTSTATUS ") + st_hex +
                 ") - retrying in the background for up to 8 s; the result follows in this log.");
 }
 
@@ -498,7 +499,7 @@ bool RecordingController::StartMfEncoder() {
     if (!pipeline_) return false;
     mfenc_ = hr_mf_create();
     if (!mfenc_) {
-        HrLog::Warn("Recording: Media Foundation could not be initialised - using ffmpeg.");
+        hr::log::warn("Recording: Media Foundation could not be initialised - using ffmpeg.");
         return false;
     }
     const int kbps = HrMfBitrateKbps(output_w_, output_h_, state_.target_fps, state_.quality);
@@ -513,7 +514,7 @@ bool RecordingController::StartMfEncoder() {
     if (!ok) {
         char err[256] = {};
         hr_mf_last_error(mfenc_, err, (int)sizeof(err));
-        HrLog::Warn(std::string("Recording: the in-process (Media Foundation) encoder could not start: ") +
+        hr::log::warn(std::string("Recording: the in-process (Media Foundation) encoder could not start: ") +
                     (err[0] ? err : "unknown error") + " - using the ffmpeg encoder instead.");
         hr_mf_destroy(mfenc_);
         mfenc_ = nullptr;
@@ -522,7 +523,7 @@ bool RecordingController::StartMfEncoder() {
     }
     if (live_audio_rate_ > 0 && !hr_mf_audio_enabled(mfenc_)) {
         live_audio_rate_ = 0;   // no AAC encoder here: the audio is merged after Stop (needs ffmpeg), the video is fine
-        HrLog::Warn("Recording: the Media Foundation writer has no AAC audio stream - audio will be merged after Stop.");
+        hr::log::warn("Recording: the Media Foundation writer has no AAC audio stream - audio will be merged after Stop.");
     }
     hr_pl_set_mf_sink(pipeline_, mfenc_, hr_mf_textures_enabled(mfenc_));
     return true;
@@ -546,7 +547,7 @@ bool RecordingController::StartLiveAudio(int head_ms) {
     }
     if (fn && hr_audio_live_start(fn, user, live_audio_rate_, head_ms) != 0) {
         live_audio_ = true;
-        HrLog::Info(std::string("Recording: audio is mixed live (") + std::to_string(live_audio_rate_) + " Hz) and " +
+        hr::log::info(std::string("Recording: audio is mixed live (") + std::to_string(live_audio_rate_) + " Hz) and " +
                     (mfenc_ ? "written as AAC by the in-process encoder" : "muxed by ffmpeg over a pipe") +
                     " - no temp WAV files, no merge after Stop.");
         return true;
@@ -556,7 +557,7 @@ bool RecordingController::StartLiveAudio(int head_ms) {
     if (apipe_) hr_apipe_end_input(apipe_);
     hr_audio_extra_end_live();
     live_audio_rate_ = 0;
-    HrLog::Warn("Recording: the live audio mixer could not start - audio will be merged after Stop instead.");
+    hr::log::warn("Recording: the live audio mixer could not start - audio will be merged after Stop instead.");
     return false;
 }
 
@@ -564,7 +565,7 @@ void RecordingController::StopLiveAudio() {
     if (live_audio_) {
         const long long frames = hr_audio_live_stop();    // mixes the last buffered audio into the sink
         live_audio_ = false;
-        HrLog::Info("Recording: live audio ended (" + std::to_string(frames) + " frames mixed" +
+        hr::log::info("Recording: live audio ended (" + std::to_string(frames) + " frames mixed" +
                     (live_audio_rate_ > 0 ? ", " + std::to_string((double)frames / live_audio_rate_) + " s" : std::string()) + ").");
     }
     if (apipe_) hr_apipe_end_input(apipe_);
@@ -575,7 +576,7 @@ void RecordingController::FinishAudioSink() {
     const bool ff_alive = ffproc_ && hr_ff_is_running(ffproc_);
     const bool ok = hr_apipe_finish(apipe_, ff_alive ? 10000 : 500) != 0;
     if (!ok)
-        HrLog::Warn("Recording: the audio did not reach ffmpeg completely (ffmpeg stopped reading it) - the end of the "
+        hr::log::warn("Recording: the audio did not reach ffmpeg completely (ffmpeg stopped reading it) - the end of the "
                     "recording's sound may be missing.");
     hr_apipe_destroy(apipe_);
     apipe_ = nullptr;
@@ -600,7 +601,7 @@ std::wstring RecordingController::BuildCodecArgs(const std::wstring &codec) {
     if (state_.qsv_low_power && codec.find(L"qsv") != std::wstring::npos &&
         args.find(L"-low_power") == std::wstring::npos) {
         args += L" -low_power 1";
-        HrLog::Info("Recording: Intel QSV low-power (VDENC) encoding requested (-low_power 1).");
+        hr::log::info("Recording: Intel QSV low-power (VDENC) encoding requested (-low_power 1).");
     }
     return args;
 }
@@ -761,7 +762,7 @@ bool RecordingController::CheckCaptureTarget(std::wstring &error_out) const {
                         L"Restore it, or pick another one in the Layers panel (double-click the first row, "
                         L"\"Capture source...\") - or switch that layer to the full desktop - and start "
                         L"recording again.";
-            HrLog::Error("Start refused: selected window '" + WindowTargetLabel() +
+            hr::log::error("Start refused: selected window '" + WindowTargetLabel() +
                          "' not found/minimized - not falling back to full-desktop capture.");
             return false;
         }
@@ -769,7 +770,7 @@ bool RecordingController::CheckCaptureTarget(std::wstring &error_out) const {
             error_out = L"The window you selected is not on any screen right now, so it can't be recorded.\n\n"
                         L"Move it onto a screen, or pick another one in the Layers panel "
                         L"(\"Capture source...\").";
-            HrLog::Error("Start refused: selected window '" + WindowTargetLabel() +
+            hr::log::error("Start refused: selected window '" + WindowTargetLabel() +
                          "' is entirely off-screen - not falling back to full-desktop capture.");
             return false;
         }
@@ -780,7 +781,7 @@ bool RecordingController::CheckCaptureTarget(std::wstring &error_out) const {
             error_out = L"The region you selected is no longer on any screen (a monitor may have been "
                         L"disconnected), so it can't be recorded.\n\nChoose the region again in the Layers panel "
                         L"(\"Capture source...\").";
-            HrLog::Error("Start refused: selected region is entirely off-screen - not falling back to "
+            hr::log::error("Start refused: selected region is entirely off-screen - not falling back to "
                          "full-desktop capture.");
             return false;
         }
@@ -807,7 +808,7 @@ void RecordingController::ResolveCaptureSize() {
     bool have_target = false;
     bool is_window = WindowTargetDefined();
     bool is_region = (state_.capture_mode == CaptureMode::Region && state_.region_w > 0 && state_.region_h > 0);
-    HrLog::Info("Capture target resolve: mode=" + HrCaptureModeToStr(state_.capture_mode) + ", window='" +
+    hr::log::info("Capture target resolve: mode=" + HrCaptureModeToStr(state_.capture_mode) + ", window='" +
                 state_.capture_window_title + "' (" + state_.capture_window_exe + " / " + state_.capture_window_class +
                 "), hwnd=" + std::to_string((unsigned long long)(uintptr_t)state_.capture_window_hwnd));
 
@@ -843,7 +844,7 @@ void RecordingController::ResolveCaptureSize() {
             capture_h_ = std::min(wh, 16384) & ~1;
             crop_x_ = crop_y_ = crop_w_ = crop_h_ = 0;
             ComputeOutputDims(capture_w_, capture_h_, output_w_, output_h_);
-            HrLog::Info("Capture target (window): recording the window itself (Windows.Graphics.Capture) at " +
+            hr::log::info("Capture target (window): recording the window itself (Windows.Graphics.Capture) at " +
                         std::to_string(capture_w_) + "x" + std::to_string(capture_h_) + ", output " +
                         std::to_string(output_w_) + "x" + std::to_string(output_h_));
             HrWgcLog::Note("Window capture: recording the window itself, canvas " + std::to_string(capture_w_) + "x" +
@@ -853,13 +854,13 @@ void RecordingController::ResolveCaptureSize() {
                            ", fps cap=" + std::to_string(state_.window_capture_fps_cap));
             return;
         }
-        HrLog::Warn("Window capture: Windows.Graphics.Capture isn't usable for this window "
+        hr::log::warn("Window capture: Windows.Graphics.Capture isn't usable for this window "
                     "(unsupported Windows version, crash guard tripped, or Windows refused this window) - "
                     "using the SCREEN CROP instead: anything on top of the window will be recorded too.");
         HrWgcLog::Warn("Window capture: the window source can't be used for this window (unsupported Windows, crash "
                        "guard, or the window was refused / is smaller than 16x16) - using the screen crop.");
     } else if (is_window && have_target && !state_.WindowCaptureWantsWgc()) {
-        HrLog::Info("Window capture: using the screen-crop method (the default; Windows.Graphics.Capture is "
+        hr::log::info("Window capture: using the screen-crop method (the default; Windows.Graphics.Capture is "
                     "opt-in in Settings) - anything on top of the window will be recorded too.");
     }
 
@@ -895,7 +896,7 @@ void RecordingController::ResolveCaptureSize() {
             if (!hr_dx_output_desc(0, i, &ox, &oy, &ow, &oh, nullptr, 0)) continue;
             if (ox == mx && oy == my && ow == mw && oh == mh) {
                 if (i != idx) {
-                    HrLog::Info("Capture: monitor list index " + std::to_string(idx) +
+                    hr::log::info("Capture: monitor list index " + std::to_string(idx) +
                                 " is DXGI output " + std::to_string(i) + " (orderings differ).");
                 }
                 capture_output_idx_ = i;
@@ -933,7 +934,7 @@ void RecordingController::ResolveCaptureSize() {
             if (ww > 0 && wh > 0) {
                 crop_x_ = wx; crop_y_ = wy; crop_w_ = ww; crop_h_ = wh;
                 ComputeOutputDims(ww, wh, output_w_, output_h_);
-                HrLog::Info(std::string("Capture target (") + (is_window ? "window" : "region") +
+                hr::log::info(std::string("Capture target (") + (is_window ? "window" : "region") +
                             "): screen rect " + std::to_string(r.left) + "," + std::to_string(r.top) +
                             " -> " + std::to_string(r.right) + "," + std::to_string(r.bottom) +
                             " on monitor at " + std::to_string(mx) + "," + std::to_string(my) + " " +
@@ -943,15 +944,15 @@ void RecordingController::ResolveCaptureSize() {
                             std::to_string(wx) + "," + std::to_string(wy) + ", output " +
                             std::to_string(output_w_) + "x" + std::to_string(output_h_));
             } else if (is_window) {
-                HrLog::Warn("Window capture: '" + WindowTargetLabel() +
+                hr::log::warn("Window capture: '" + WindowTargetLabel() +
                             "' is entirely off the selected monitor - falling back to full desktop.");
             } else {
-                HrLog::Warn("Region capture: the selected region is entirely off the selected "
+                hr::log::warn("Region capture: the selected region is entirely off the selected "
                             "monitor - falling back to full desktop.");
             }
         } else if (is_window) {
             // Window was closed/renamed since being picked, or isn't on screen anymore.
-            HrLog::Warn("Window capture: couldn't find the window '" +
+            hr::log::warn("Window capture: couldn't find the window '" +
                         WindowTargetLabel() + "' - falling back to full desktop.");
         }
         // is_region with !have_target can't happen (is_region already
@@ -973,7 +974,7 @@ void *RecordingController::CreatePipelineForTarget(intptr_t pipe_fd, int pvw, in
         if (!pl) {
             // Don't keep retrying a source that just failed: from now on this session uses the crop.
             wgc_disabled_ = true;
-            HrLog::Error("Window capture: couldn't start Windows.Graphics.Capture for this window - "
+            hr::log::error("Window capture: couldn't start Windows.Graphics.Capture for this window - "
                          "falling back to the screen crop.");
             if (pipe_fd == 0) {
                 // Preview-only pipeline: nothing downstream (ffmpeg) depends on the size yet, so
@@ -1016,7 +1017,7 @@ void RecordingController::RetargetWindowCapture() {
     if (!ResolveWindowTarget(hwnd, r)) {
         if (!window_track_lost_warned_) {
             window_track_lost_warned_ = true;
-            HrLog::Warn("Window capture: '" + WindowTargetLabel() +
+            hr::log::warn("Window capture: '" + WindowTargetLabel() +
                         "' is no longer available (closed or minimized) - keeping the last "
                         "captured picture until it's back.");
             HrWgcLog::Warn("Window target '" + WindowTargetLabel() + "' lost (closed / minimized / not matching any more) "
@@ -1065,7 +1066,7 @@ void RecordingController::RetargetWindowCapture() {
     if (ww <= 0 || wh <= 0) {
         if (!window_track_lost_warned_) {
             window_track_lost_warned_ = true;
-            HrLog::Warn("Window capture: '" + WindowTargetLabel() +
+            hr::log::warn("Window capture: '" + WindowTargetLabel() +
                         "' moved off the monitor being recorded - keeping the last "
                         "captured position until it's back on it.");
         }
@@ -1158,7 +1159,7 @@ static void LogFfmpegDeathDetails(void *ff, const std::string &what) {
         }
     }
     if (!hint.empty()) msg += " - " + hint;
-    HrLog::Error(msg);
+    hr::log::error(msg);
 }
 
 void RecordingController::DestroyOverlayFeed() {
@@ -1191,7 +1192,7 @@ void *RecordingController::SpawnDdagrabFfmpeg(const std::wstring &out_path, bool
         hr_ff_set_diag_paths(ff, ff_log.c_str(), ff_prog.c_str());
     }
     if (hr_ff_start(ff) != 0) {
-        HrLog::Warn("Recording: couldn't launch ffmpeg for ddagrab capture.");
+        hr::log::warn("Recording: couldn't launch ffmpeg for ddagrab capture.");
         hr_ff_destroy(ff);
         return nullptr;
     }
@@ -1202,7 +1203,7 @@ void *RecordingController::SpawnDdagrabFfmpeg(const std::wstring &out_path, bool
         ovfeed_ = pipe ? hr_ovf_create(pipe, ddagrab_src_w_, ddagrab_src_h_, ov_fps) : nullptr;
         if (!ovfeed_) {
             if (pipe) CloseHandle(reinterpret_cast<HANDLE>(pipe));   // hr_ovf_create() did not take it
-            HrLog::Warn("Recording: the ddagrab overlay feed could not be set up.");
+            hr::log::warn("Recording: the ddagrab overlay feed could not be set up.");
             hr_ff_kill(ff);
             hr_ff_destroy(ff);
             RemoveFileUtf8(NarrowFromWide(out_path));
@@ -1212,7 +1213,7 @@ void *RecordingController::SpawnDdagrabFfmpeg(const std::wstring &out_path, bool
             hr_ovf_set_overlays(ovfeed_, last_overlays_sent_.empty() ? nullptr : last_overlays_sent_.data(),
                                 (int)last_overlays_sent_.size());
     }
-    HrLog::Info(HrLowImpactFlagsLine(state_));
+    hr::log::info(HrLowImpactFlagsLine(state_));
     if (state_.gpu_low_priority)
         HrLogFfmpegGpuPriorityStart(hr_ff_gpu_priority_applied(ff) != 0);
 
@@ -1240,6 +1241,28 @@ void *RecordingController::SpawnDdagrabFfmpeg(const std::wstring &out_path, bool
 bool RecordingController::TryStartDdagrab(const std::wstring &codec_args, bool codec_is_hw,
                                           std::chrono::steady_clock::time_point &t_video_go) {
     if (!state_.gpu_capture_ddagrab) return false;
+
+    if (codec_is_hw) {
+        unsigned int encoder_vendor = 0;
+        const char *encoder_name = nullptr;
+        const char *vendor_name = nullptr;
+        if (codec_args.find(L"nvenc") != std::wstring::npos) {
+            encoder_vendor = 0x10DE; encoder_name = "nvenc"; vendor_name = "NVIDIA";
+        } else if (codec_args.find(L"amf") != std::wstring::npos) {
+            encoder_vendor = 0x1002; encoder_name = "amf"; vendor_name = "AMD";
+        } else if (codec_args.find(L"qsv") != std::wstring::npos) {
+            encoder_vendor = 0x8086; encoder_name = "qsv"; vendor_name = "Intel";
+        }
+        unsigned int display_vendor = 0;
+        char adapter_name[256] = {};
+        if (encoder_vendor &&
+            hr_dx_output_adapter(capture_output_idx_, &display_vendor, adapter_name, (int)sizeof(adapter_name)) &&
+            display_vendor && display_vendor != encoder_vendor) {
+            hr::log::info(std::string("Recording: display is on ") + adapter_name + " while " + encoder_name +
+                        " runs on " + vendor_name + " -> using the normal capture pipeline.");
+            return false;
+        }
+    }
 
     const int src_w = (crop_w_ > 0) ? crop_w_ : capture_w_;
     const int src_h = (crop_h_ > 0) ? crop_h_ : capture_h_;
@@ -1287,7 +1310,7 @@ bool RecordingController::TryStartDdagrab(const std::wstring &codec_args, bool c
         if (ddagrab_probe_ == 2) why = "this ffmpeg build has no ddagrab filter (needs ffmpeg 6.0+)";
     }
     if (why) {
-        HrLog::Info(std::string("Recording: full-GPU (ddagrab) capture not used - ") + why +
+        hr::log::info(std::string("Recording: full-GPU (ddagrab) capture not used - ") + why +
                     " -> using the normal capture pipeline.");
         return false;
     }
@@ -1306,13 +1329,13 @@ bool RecordingController::TryStartDdagrab(const std::wstring &codec_args, bool c
     bool died = false, capturing = false;
     void *ff = SpawnDdagrabFfmpeg(current_output_path_, overlay_mode, died, capturing);
     if (!ff) {
-        HrLog::Warn(died ? "Recording: ffmpeg exited while starting ddagrab capture (unsupported on this "
+        hr::log::warn(died ? "Recording: ffmpeg exited while starting ddagrab capture (unsupported on this "
                            "GPU/driver/ffmpeg build?) -> falling back to the normal capture pipeline."
                          : "Recording: ddagrab capture could not start -> using the normal capture pipeline.");
         return false;
     }
     if (!capturing) {
-        HrLog::Warn("Recording: ddagrab capture is still initialising after 3s - continuing; "
+        hr::log::warn("Recording: ddagrab capture is still initialising after 3s - continuing; "
                     "a failure from here on is reported like any ffmpeg crash.");
     }
 
@@ -1320,7 +1343,7 @@ bool RecordingController::TryStartDdagrab(const std::wstring &codec_args, bool c
     ddagrab_overlay_ = overlay_mode;
     t_video_go = std::chrono::steady_clock::now();
     ddagrab_pause_warned_ = false;
-    HrLog::Info(std::string("Recording: full-GPU capture + encode via ffmpeg ddagrab") +
+    hr::log::info(std::string("Recording: full-GPU capture + encode via ffmpeg ddagrab") +
                 (overlay_mode ? " with HomRec overlays blended by ffmpeg (system-memory blend)" : " (HomRec overlays/plugins unavailable)") +
                 (state_.ddagrab_pause ? ", Pause supported (piece-wise)." : ", Pause unavailable."));
     return true;
@@ -1336,7 +1359,7 @@ void RecordingController::DdagrabPause() {
     const long long fr = ffproc_ ? hr_ff_progress_frames(ffproc_) : -1;
     hr_ff_stop_graceful(ffproc_);   // 'q': the piece gets its index / trailer
     if (hr_ff_wait(ffproc_, 10000) != 0 && hr_ff_is_running(ffproc_)) {
-        HrLog::Error("Recording: ffmpeg didn't close the piece within 10s of Pause - killing it (this piece may be damaged).");
+        hr::log::error("Recording: ffmpeg didn't close the piece within 10s of Pause - killing it (this piece may be damaged).");
         hr_ff_kill(ffproc_);
     }
     DestroyOverlayFeed();
@@ -1344,7 +1367,7 @@ void RecordingController::DdagrabPause() {
     ddagrab_frame_base_ += (fr_end > fr ? fr_end : (fr > 0 ? fr : 0));
     ddagrab_done_mb_ += ffproc_ ? hr_ff_output_size_mb(ffproc_) : 0.0;
     ddagrab_last_frames_ = -1;
-    HrLog::Info("Recording paused (ddagrab: piece " + std::to_string(ddagrab_extra_segs_.size() + 1) + " closed)");
+    hr::log::info("Recording paused (ddagrab: piece " + std::to_string(ddagrab_extra_segs_.size() + 1) + " closed)");
 }
 
 void RecordingController::DdagrabResume() {
@@ -1363,7 +1386,7 @@ void RecordingController::DdagrabResume() {
     bool died = false, capturing = false;
     void *ff = SpawnDdagrabFfmpeg(seg, ddagrab_overlay_, died, capturing);
     if (!ff) {
-        HrLog::Error("Recording: ffmpeg couldn't be restarted after the Pause - stopping the recording "
+        hr::log::error("Recording: ffmpeg couldn't be restarted after the Pause - stopping the recording "
                      "with what was captured so far.");
         crash_was_ddagrab_ = false;               // no automatic restart of a recording the user paused
         crash_video_elapsed_sec_ = elapsed_seconds();
@@ -1379,7 +1402,7 @@ void RecordingController::DdagrabResume() {
     state_.paused = (new_state == 2);
     hr_audio_pause(0);
     last_loud_time_ = std::chrono::steady_clock::now();
-    HrLog::Info("Recording resumed (ddagrab: piece " + std::to_string(ddagrab_extra_segs_.size() + 1) + " started)");
+    hr::log::info("Recording resumed (ddagrab: piece " + std::to_string(ddagrab_extra_segs_.size() + 1) + " started)");
 }
 
 // Joins the first piece (current_output_path_) and the pieces made after Pauses into current_output_path_. Stream copy
@@ -1408,21 +1431,21 @@ bool RecordingController::JoinDdagrabSegments() {
         if (std::fclose(f) != 0) wrote = false;
     }
     if (!wrote) {
-        HrLog::Error("Recording: couldn't write the list of recording pieces - they are left next to the output.");
+        hr::log::error("Recording: couldn't write the list of recording pieces - they are left next to the output.");
         return false;
     }
-    HrLog::Info("Recording: joining " + std::to_string(ddagrab_extra_segs_.size() + 1) + " ddagrab pieces (stream copy)...");
+    hr::log::info("Recording: joining " + std::to_string(ddagrab_extra_segs_.size() + 1) + " ddagrab pieces (stream copy)...");
     const int rc = hr_concat_segments(ffmpeg_path_.c_str(), list_path.c_str(), joined_path.c_str());
     if (rc != 0 || !hr_path_exists(NarrowFromWide(joined_path).c_str()) ||
         hr_file_size_mb(NarrowFromWide(joined_path).c_str()) <= 0.0f) {
-        HrLog::Error("Recording: joining the pieces failed - the first piece stays as the output and the other pieces "
+        hr::log::error("Recording: joining the pieces failed - the first piece stays as the output and the other pieces "
                      "(<name>.partN.<ext>) are kept next to it.");
         RemoveFileUtf8(NarrowFromWide(joined_path));
         RemoveFileUtf8(NarrowFromWide(list_path));
         return false;
     }
     if (!MoveFileExW(joined_path.c_str(), current_output_path_.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        HrLog::Error("Recording: couldn't replace the output with the joined file - it is kept as " +
+        hr::log::error("Recording: couldn't replace the output with the joined file - it is kept as " +
                      NarrowFromWide(joined_path));
         RemoveFileUtf8(NarrowFromWide(list_path));
         return false;
@@ -1457,7 +1480,7 @@ bool RecordingController::Start(std::wstring &error_out) {
             const std::string msg = std::string("Recording: Start() took ") + std::to_string(total) +
                                     " ms on the UI thread (preview " + (preview_off ? "off" : "on") + ")" +
                                     (line.empty() ? std::string() : std::string(" -") + line);
-            if (total >= 1000) HrLog::Warn(msg); else HrLog::Info(msg);
+            if (total >= 1000) hr::log::warn(msg); else hr::log::info(msg);
         }
     } start_timer;
     start_timer.preview_off = state_.disable_preview;
@@ -1476,15 +1499,15 @@ bool RecordingController::Start(std::wstring &error_out) {
     if (instant_replay_active_) {
         StopInstantReplayEncoderAsync();
         instant_replay_active_ = false;
-        HrLog::Info("Instant Replay: paused for a manual recording.");
+        hr::log::info("Instant Replay: paused for a manual recording.");
         start_guard.resume = [this]() {
             if (!instant_replay_enabled_ || state_.recording) return;
             JoinPendingInstantReplayStop();
             std::wstring e;
             if (EnableInstantReplay(e)) {
-                HrLog::Info("Instant Replay: resumed after the recording failed to start.");
+                hr::log::info("Instant Replay: resumed after the recording failed to start.");
             } else {
-                HrLog::Error(NarrowFromWide(L"Instant Replay: failed to resume after a failed start - " + e));
+                hr::log::error(NarrowFromWide(L"Instant Replay: failed to resume after a failed start - " + e));
             }
         };
     }
@@ -1492,13 +1515,13 @@ bool RecordingController::Start(std::wstring &error_out) {
     if (!hr_path_exists(state_.output_folder.c_str())) {
         if (!hr_make_output_dir(state_.output_folder.c_str())) {
             error_out = L"Output folder doesn't exist and couldn't be created.";
-            HrLog::Error("Start failed: output folder missing/uncreatable: " + state_.output_folder);
+            hr::log::error("Start failed: output folder missing/uncreatable: " + state_.output_folder);
             return false;
         }
     }
     if (!ffmpeg_found_) {
         error_out = kFfmpegMissingMsg;
-        HrLog::Error("Start failed: ffmpeg not found");
+        hr::log::error("Start failed: ffmpeg not found");
         return false;
     }
 
@@ -1510,7 +1533,7 @@ bool RecordingController::Start(std::wstring &error_out) {
         error_out = L"Not enough free disk space on the output drive (" +
                     std::to_wstring(free_mb) + L" MB free, need at least " +
                     std::to_wstring(kMinFreeDiskMb) + L" MB).";
-        HrLog::Error("Start failed: low disk space (" + std::to_string(free_mb) + " MB free)");
+        hr::log::error("Start failed: low disk space (" + std::to_string(free_mb) + " MB free)");
         return false;
     }
 
@@ -1526,7 +1549,7 @@ bool RecordingController::Start(std::wstring &error_out) {
     std::wstring codec_args = BuildCodecArgs(codec);
     bool codec_is_hw = (codec != L"libx264" && codec != L"libx265");
     current_codec_is_hw_ = codec_is_hw;   // PollStats()'s early-crash fallback needs to know
-    HrLog::Info("Recording: encoding with " + NarrowFromWide(codec) +
+    hr::log::info("Recording: encoding with " + NarrowFromWide(codec) +
                 (codec_is_hw ? " (hardware)" : " (software)"));
     // The in-process encoder shares the capture device with its own threads: every capture device created from
     // now on is made multithread-protected (a device already in use is never switched - see dxgi_capture.cpp).
@@ -1589,7 +1612,7 @@ bool RecordingController::Start(std::wstring &error_out) {
 
         if (hr_ff_start(ffproc_) != 0) {
             error_out = L"Failed to start the ffmpeg process.";
-            HrLog::Error("Start failed: ffmpeg process didn't start");
+            hr::log::error("Start failed: ffmpeg process didn't start");
             hr_ff_destroy(ffproc_);
             ffproc_ = nullptr;
             return false;
@@ -1597,7 +1620,7 @@ bool RecordingController::Start(std::wstring &error_out) {
         start_timer.mark("ffmpeg_launch");
         // The audio pipe could not be created: this recording merges its audio after Stop, as before.
         if (live_audio_rate_ > 0 && !hr_ff_audio_pipe_active(ffproc_)) live_audio_rate_ = 0;
-        HrLog::Info(HrLowImpactFlagsLine(state_));
+        hr::log::info(HrLowImpactFlagsLine(state_));
         if (state_.gpu_low_priority)
             HrLogFfmpegGpuPriorityStart(hr_ff_gpu_priority_applied(ffproc_) != 0);
 
@@ -1606,7 +1629,7 @@ bool RecordingController::Start(std::wstring &error_out) {
         ff_stdin = hr_ff_get_stdin_handle(ffproc_);
         if (ff_stdin == 0) {
             error_out = L"Failed to start the ffmpeg process.";
-            HrLog::Error("Start failed: ffmpeg stdin pipe handle unavailable");
+            hr::log::error("Start failed: ffmpeg stdin pipe handle unavailable");
             hr_ff_kill(ffproc_);
             hr_ff_destroy(ffproc_);
             ffproc_ = nullptr;
@@ -1682,7 +1705,7 @@ bool RecordingController::Start(std::wstring &error_out) {
             // CreatePipelineForTarget() sets wgc_disabled_ when Windows.Graphics.Capture could not be
             // started for this window.
             const bool retry_with_crop = !pipeline_ && use_wgc_ && wgc_disabled_;
-            HrLog::Error("Start failed: capture pipeline didn't start");
+            hr::log::error("Start failed: capture pipeline didn't start");
             hr_ff_kill(ffproc_);
             hr_ff_destroy(ffproc_);
             ffproc_ = nullptr;
@@ -1694,7 +1717,7 @@ bool RecordingController::Start(std::wstring &error_out) {
                 CloseHandle(reinterpret_cast<HANDLE>(ff_stdin));
             }
             if (retry_with_crop) {
-                HrLog::Warn("Window capture: Windows.Graphics.Capture couldn't start for this window - "
+                hr::log::warn("Window capture: Windows.Graphics.Capture couldn't start for this window - "
                             "retrying the recording with the screen-crop method (anything on top of the "
                             "window will be recorded too).");
                 return Start(error_out);
@@ -1713,22 +1736,22 @@ bool RecordingController::Start(std::wstring &error_out) {
         }
         hr_pl_set_recording(pipeline_, /*active=*/1, ff_stdin);
         t_video_go = std::chrono::steady_clock::now();
-        if (use_mf) HrLog::Info("Recording: in-process Media Foundation encoder (no ffmpeg process for the video).");
+        if (use_mf) hr::log::info("Recording: in-process Media Foundation encoder (no ffmpeg process for the video).");
 
         hr_pl_set_priority_boost(pipeline_, state_.game_friendly_priority ? 0 : 1);
         if (state_.game_friendly_priority)
-            HrLog::Info("Recording: game-friendly priority is on (encoder at normal priority, "
+            hr::log::info("Recording: game-friendly priority is on (encoder at normal priority, "
                         "capture threads not boosted).");
         // Opt-in: the capture thread's D3D11 work (desktop copy, video-processor blit, NV12 readback copy)
         // runs in THIS process, so lower its GPU class too. Restored in FinishPipelineAfterStop().
         if (state_.gpu_low_priority && !gpu_self_lowered_) {
             gpu_self_lowered_ = hr_gpu_sched_set_process(nullptr, 1) != 0;
             if (gpu_self_lowered_) {
-                HrLog::Info("Recording: HomRec capture GPU priority lowered (below normal).");
+                hr::log::info("Recording: HomRec capture GPU priority lowered (below normal).");
             } else {
                 char st_hex[16];
                 std::snprintf(st_hex, sizeof(st_hex), "0x%08lX", (unsigned long)hr_gpu_sched_last_status());
-                HrLog::Info(std::string("Recording: HomRec capture GPU priority could NOT be lowered (NTSTATUS ") + st_hex +
+                hr::log::info(std::string("Recording: HomRec capture GPU priority could NOT be lowered (NTSTATUS ") + st_hex +
                             ", driver/Windows refused).");
             }
         }
@@ -1751,7 +1774,7 @@ bool RecordingController::Start(std::wstring &error_out) {
             av_start_skew_sec_ = std::chrono::duration<double>(t_audio_go - t_video_go).count();
             live_started = StartLiveAudio((int)std::lround(av_start_skew_sec_ * 1000.0));
             if (live_started)
-                HrLog::Info("Recording: measured video/audio start skew = " + std::to_string(av_start_skew_sec_) +
+                hr::log::info("Recording: measured video/audio start skew = " + std::to_string(av_start_skew_sec_) +
                             "s (put in front of the audio as silence)");
         }
         if (!live_started) {
@@ -1762,7 +1785,7 @@ bool RecordingController::Start(std::wstring &error_out) {
             hr_audio_extra_begin(audio_stem.c_str());   // 2.4: extra mixer channels start collecting too
             const auto t_audio_go = std::chrono::steady_clock::now();
             av_start_skew_sec_ = std::chrono::duration<double>(t_audio_go - t_video_go).count();
-            HrLog::Info("Recording: measured video/audio start skew = " +
+            hr::log::info("Recording: measured video/audio start skew = " +
                         std::to_string(av_start_skew_sec_) + "s (applied at merge time)");
         }
     } else {
@@ -1785,7 +1808,7 @@ bool RecordingController::Start(std::wstring &error_out) {
     auto_paused_by_silence_ = false;
     auto_paused_by_idle_ = false;
     idle_start_tried_ = false;     // PollIdle() starts the screen probe on its first tick, if the option is on
-    HrLog::Info("Recording started -> " + NarrowFromWide(current_output_path_) +
+    hr::log::info("Recording started -> " + NarrowFromWide(current_output_path_) +
                 " (" + std::to_string(output_w_) + "x" + std::to_string(output_h_) +
                 " @ " + std::to_string(state_.target_fps) + "fps, captured at " +
                 std::to_string(capture_w_) + "x" + std::to_string(capture_h_) + ")");
@@ -1829,9 +1852,9 @@ void RecordingController::StopAsync(std::function<void()> on_done) {
     // The live mixer hands its last audio to the encoder BEFORE the video side is ended (the in-process
     // encoder is finalized by the pipeline's writer thread when the recording segment closes below, and ffmpeg only
     // opens its audio input after the video input is done).
-    HrLog::Info("Recording: Stop - ending the live audio mixer.");
+    hr::log::info("Recording: Stop - ending the live audio mixer.");
     StopLiveAudio();
-    HrLog::Info("Recording: Stop - closing the recording segment.");
+    hr::log::info("Recording: Stop - closing the recording segment.");
     if (ddagrab_active_) {
         // ffmpeg captured by itself (no pipe was ever attached to this recording), so there is no
         // recording segment to close; the graceful "q" sent above is all it needs.
@@ -1843,7 +1866,7 @@ void RecordingController::StopAsync(std::function<void()> on_done) {
         // with the live preview disabled. Close the segment first (the writer drains the queue
         // and closes ffmpeg's stdin), exactly like the preview-on path does, then stop the threads.
         if (pipeline_) hr_pl_end_recording_segment(pipeline_, 3000);
-        HrLog::Info("Recording: Stop - stopping the capture and writer threads.");
+        hr::log::info("Recording: Stop - stopping the capture and writer threads.");
         hr_pl_stop(pipeline_);
     } else {
         // (recordings always took ~30s to "finalize" and came out
@@ -1851,7 +1874,7 @@ void RecordingController::StopAsync(std::function<void()> on_done) {
         // hr_pl_end_recording_segment()'s comment for the full story):
         hr_pl_end_recording_segment(pipeline_, 3000);
     }
-    HrLog::Info("Recording: Stop - segment closed, finishing the encoder.");
+    hr::log::info("Recording: Stop - segment closed, finishing the encoder.");
     FinishPipelineAfterStop(keep_for_preview);
     StopFinalizeTail(keep_for_preview, recorded_sec);
     finalizing_ = false;
@@ -1879,9 +1902,9 @@ void RecordingController::FinishPipelineAfterStop(bool keep_for_preview) {
         std::wstring resume_err;
         if (StartInstantReplayEncoder(resume_err)) {
             instant_replay_active_ = true;
-            HrLog::Info("Instant Replay: resumed buffering after the recording stopped.");
+            hr::log::info("Instant Replay: resumed buffering after the recording stopped.");
         } else {
-            HrLog::Error(NarrowFromWide(L"Instant Replay: failed to resume after the recording stopped - " + resume_err));
+            hr::log::error(NarrowFromWide(L"Instant Replay: failed to resume after the recording stopped - " + resume_err));
             if (keep_for_preview) hr_pl_set_recording(pipeline_, /*active=*/0, /*pipe_fd=*/0);
             else if (pipeline_) { hr_pl_destroy(pipeline_); pipeline_ = nullptr; }
         }
@@ -1916,20 +1939,20 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
         hr_mf_end(mfenc_, 0);
         int mw = hr_mf_wait(mfenc_, 10000);
         if (mw == -1) {
-            HrLog::Warn("Recording: the Media Foundation encoder is still finalizing the output after 10s -- "
+            hr::log::warn("Recording: the Media Foundation encoder is still finalizing the output after 10s -- "
                         "waiting longer before giving up.");
             mw = hr_mf_wait(mfenc_, 20000);
         }
         if (mw == -1) {
-            HrLog::Error("Recording: the Media Foundation encoder didn't finish after 30s total -- the output "
+            hr::log::error("Recording: the Media Foundation encoder didn't finish after 30s total -- the output "
                          "file may be incomplete/corrupt.");
         } else if (mw == -2 || hr_mf_failed(mfenc_)) {
             char err[256] = {};
             hr_mf_last_error(mfenc_, err, (int)sizeof(err));
-            HrLog::Error(std::string("Recording: the Media Foundation encoder reported an error: ") +
+            hr::log::error(std::string("Recording: the Media Foundation encoder reported an error: ") +
                          (err[0] ? err : "unknown") + " -- the output file may be incomplete/corrupt.");
         } else {
-            HrLog::Info("Recording: Media Foundation encoder finished (" +
+            hr::log::info("Recording: Media Foundation encoder finished (" +
                         std::to_string((long long)hr_mf_frames_written(mfenc_)) + " frames written).");
         }
     }
@@ -1939,11 +1962,11 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
     // receive EOF on stdin, flush libx264's internal frame buffer, and write the moov atom
     // (mp4) / cues (mkv) that make the file actually playable.
     if (hr_ff_wait(ffproc_, 10000) != 0 && hr_ff_is_running(ffproc_)) {
-        HrLog::Warn("Recording: ffmpeg is still finalizing the output after 10s "
+        hr::log::warn("Recording: ffmpeg is still finalizing the output after 10s "
                     "(large/long recording, or the machine is under heavy load) -- "
                     "waiting longer before giving up.");
         if (hr_ff_wait(ffproc_, 20000) != 0 && hr_ff_is_running(ffproc_)) {
-            HrLog::Error("Recording: ffmpeg didn't finish on its own after 30s total -- "
+            hr::log::error("Recording: ffmpeg didn't finish on its own after 30s total -- "
                         "force-stopping it now. The output file may be incomplete/corrupt.");
             // The message above used to be all that happened: ffmpeg kept running (and kept the
             // output file open) while the audio was merged into / remuxed from that very file.
@@ -1995,7 +2018,7 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
             // Mixing failed - fall back to whichever single track exists (mic preferred). The other
             // track is KEPT next to the recording, not deleted.
             RemoveFileUtf8(audio_wav);
-            HrLog::Error("Recording: couldn't mix the microphone and system audio -- keeping '" + sys_wav +
+            hr::log::error("Recording: couldn't mix the microphone and system audio -- keeping '" + sys_wav +
                          "' (system audio) next to the recording.");
             RenameFileUtf8(mic_wav, audio_wav);
             have_audio_file = true;
@@ -2022,7 +2045,7 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
                 RenameFileUtf8(mixed, audio_wav);
                 have_audio_file = true;
             } else {
-                HrLog::Warn("Recording: couldn't mix the extra audio sources into the recording.");
+                hr::log::warn("Recording: couldn't mix the extra audio sources into the recording.");
                 RemoveFileUtf8(mixed);
             }
             // The per-channel temp files are no longer needed either way.
@@ -2056,12 +2079,12 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
                                  &mp4_flag) != 0;
         mp4_done_in_merge = merged && mp4_flag != 0;
         if (!merged) {
-            HrLog::Error("Recording: merging the captured audio into the video failed -- "
+            hr::log::error("Recording: merging the captured audio into the video failed -- "
                         "keeping '" + audio_wav + "' next to the (silent) video instead "
                         "of losing the audio entirely.");
         }
     } else if (have_audio_file) {
-        HrLog::Warn("Recording: audio was captured but not merged into the video "
+        hr::log::warn("Recording: audio was captured but not merged into the video "
                     "(ffmpeg wasn't found, or audio is disabled) -- keeping '" +
                     audio_wav + "' next to the video.");
     }
@@ -2077,9 +2100,9 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
             const std::string mp3_path = stem + ".mp3";
             if (hr_export_mp3(ffmpeg_path_.c_str(), WideFromNarrow(base).c_str(),
                               WideFromNarrow(mp3_path).c_str())) {
-                HrLog::Info("Recording: separate audio saved -> " + mp3_path);
+                hr::log::info("Recording: separate audio saved -> " + mp3_path);
             } else {
-                HrLog::Warn("Recording: couldn't export a separate MP3 from the recording.");
+                hr::log::warn("Recording: couldn't export a separate MP3 from the recording.");
             }
         }
     } else if (merged) {
@@ -2089,7 +2112,7 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
                                WideFromNarrow(mp3_path).c_str())) {
                 RemoveFileUtf8(audio_wav);
             } else {
-                HrLog::Warn("Recording: couldn't export a separate MP3 -- leaving '" +
+                hr::log::warn("Recording: couldn't export a separate MP3 -- leaving '" +
                             audio_wav + "' (WAV) instead.");
             }
         } else {
@@ -2103,18 +2126,18 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
     // stream-copy an .mp4 next to it now that audio is merged (no re-encode). When audio was merged
     // in the same pass as the .mp4 (see hr_merge_av_ex above) there is nothing left to copy.
     if (state_.video_format == VideoFormat::Both && mp4_done_in_merge) {
-        HrLog::Info("Recording: also saved an .mp4 copy (same pass as the audio merge) -> " + mp4_path_both);
+        hr::log::info("Recording: also saved an .mp4 copy (same pass as the audio merge) -> " + mp4_path_both);
     } else if (state_.video_format == VideoFormat::Both && ffmpeg_found_ && hr_path_exists(base.c_str())) {
         const std::string mp4_path = stem + ".mp4";
         if (hr_remux_copy(ffmpeg_path_.c_str(), WideFromNarrow(base).c_str(),
                            WideFromNarrow(mp4_path).c_str())) {
-            HrLog::Info("Recording: also saved an .mp4 copy -> " + mp4_path);
+            hr::log::info("Recording: also saved an .mp4 copy -> " + mp4_path);
         } else {
-            HrLog::Warn("Recording: couldn't create the .mp4 copy - the .mkv is intact.");
+            hr::log::warn("Recording: couldn't create the .mp4 copy - the .mkv is intact.");
         }
     }
     ms_mp4 = fin_ms();
-    HrLog::Info("Recording: finalize took " +
+    hr::log::info("Recording: finalize took " +
                 std::to_string((long long)std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - fin_t0).count()) +
                 " ms (encoder flush " + std::to_string(ms_ffwait) + ", audio files/mix " + std::to_string(ms_audio) +
@@ -2142,7 +2165,7 @@ void RecordingController::StopFinalizeTail(bool /*keep_for_preview*/, double rec
     overloaded_ = false;
     overload_streak_ = 0;
     HrMarkerClear(last_output_path_);
-    HrLog::Info("Recording stopped -> " + base);
+    hr::log::info("Recording stopped -> " + base);
 
     RunPostRecordHook(last_output_path_);
 }
@@ -2151,7 +2174,7 @@ void RecordingController::RunPostRecordHook(const std::wstring &output_path) {
     if (!state_.post_record_hook_enabled) return;
     if (state_.post_record_hook_type == AppState::PostRecordHookType::None) return;
     if (output_path.empty() || !hr_path_exists(NarrowFromWide(output_path).c_str())) {
-        HrLog::Warn("Recording: post-record hook skipped - no finished output file to act on.");
+        hr::log::warn("Recording: post-record hook skipped - no finished output file to act on.");
         return;
     }
 
@@ -2160,14 +2183,14 @@ void RecordingController::RunPostRecordHook(const std::wstring &output_path) {
         std::wstring folder = WideFromNarrow(state_.output_folder);
         HINSTANCE r = ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         if ((INT_PTR)r <= 32) {
-            HrLog::Error("Recording: post-record hook couldn't open the output folder.");
+            hr::log::error("Recording: post-record hook couldn't open the output folder.");
         }
         break;
     }
     case AppState::PostRecordHookType::Move: {
         std::wstring dest_dir = WideFromNarrow(state_.post_record_hook_path);
         if (dest_dir.empty()) {
-            HrLog::Warn("Recording: post-record hook is set to \"move\" but no destination folder is configured.");
+            hr::log::warn("Recording: post-record hook is set to \"move\" but no destination folder is configured.");
             break;
         }
         // Best-effort create - same tolerant approach hr_make_output_dir()
@@ -2179,17 +2202,17 @@ void RecordingController::RunPostRecordHook(const std::wstring &output_path) {
         std::wstring dest_path = dest_dir + filename;
         if (!MoveFileExW(output_path.c_str(), dest_path.c_str(),
                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
-            HrLog::Error("Recording: post-record hook couldn't move the output file to " +
+            hr::log::error("Recording: post-record hook couldn't move the output file to " +
                          NarrowFromWide(dest_dir));
         } else {
-            HrLog::Info("Recording: post-record hook moved the output file to " + NarrowFromWide(dest_dir));
+            hr::log::info("Recording: post-record hook moved the output file to " + NarrowFromWide(dest_dir));
         }
         break;
     }
     case AppState::PostRecordHookType::Script: {
         std::wstring script = WideFromNarrow(state_.post_record_hook_path);
         if (script.empty()) {
-            HrLog::Warn("Recording: post-record hook is set to \"script\" but no script path is configured.");
+            hr::log::warn("Recording: post-record hook is set to \"script\" but no script path is configured.");
             break;
         }
         // Fire-and-forget: quoted script path, then the finished file's full path as argv[1], same
@@ -2204,9 +2227,9 @@ void RecordingController::RunPostRecordHook(const std::wstring &output_path) {
                             0, nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
-            HrLog::Info("Recording: post-record hook launched " + NarrowFromWide(script));
+            hr::log::info("Recording: post-record hook launched " + NarrowFromWide(script));
         } else {
-            HrLog::Error("Recording: post-record hook couldn't launch " + NarrowFromWide(script) +
+            hr::log::error("Recording: post-record hook couldn't launch " + NarrowFromWide(script) +
                          " (error " + std::to_string(GetLastError()) + ")");
         }
         break;
@@ -2224,7 +2247,7 @@ void RecordingController::TogglePause() {
         if (!state_.ddagrab_pause) {
             if (!ddagrab_pause_warned_) {
                 ddagrab_pause_warned_ = true;
-                HrLog::Warn("Pause is switched off for full-GPU (ddagrab) recordings (ddagrab_pause=0) -- "
+                hr::log::warn("Pause is switched off for full-GPU (ddagrab) recordings (ddagrab_pause=0) -- "
                             "turn off \"Full-GPU capture via ffmpeg ddagrab\" in Settings > Video "
                             "to be able to pause.");
             }
@@ -2248,7 +2271,7 @@ void RecordingController::TogglePause() {
         // Same for the still-screen timer: it counts from the moment the recording goes on again.
         idle_det_.Reset(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
     }
-    HrLog::Info(state_.paused ? "Recording paused" : "Recording resumed");
+    hr::log::info(state_.paused ? "Recording paused" : "Recording resumed");
 }
 
 void RecordingController::PollStats() {
@@ -2256,7 +2279,7 @@ void RecordingController::PollStats() {
     if (mfenc_ && !finalizing_ && hr_mf_failed(mfenc_)) {
         char err[256] = {};
         hr_mf_last_error(mfenc_, err, (int)sizeof(err));
-        HrLog::Error(std::string("Recording: the in-process (Media Foundation) encoder stopped mid-recording: ") +
+        hr::log::error(std::string("Recording: the in-process (Media Foundation) encoder stopped mid-recording: ") +
                      (err[0] ? err : "unknown error") + " - flagging this as a crash so the UI can stop and "
                      "finalize what was captured.");
         mf_blocked_ = true;   // the next recording uses ffmpeg
@@ -2266,7 +2289,7 @@ void RecordingController::PollStats() {
         return;
     }
     if (ffproc_ && !finalizing_ && !ddagrab_gap_ && !hr_ff_is_running(ffproc_)) {
-        HrLog::Error("Recording: the ffmpeg process ended unexpectedly mid-recording "
+        hr::log::error("Recording: the ffmpeg process ended unexpectedly mid-recording "
                      "(crashed, was closed externally, or hit a fatal error) - flagging "
                      "this as a crash so the UI can stop and finalize what was captured.");
         crash_was_ddagrab_ = ddagrab_active_;
@@ -2279,7 +2302,7 @@ void RecordingController::PollStats() {
             // resolution, alt-tab out of it, ...). Don't use it again this session: the UI restarts
             // the recording right away and the normal pipeline stretches frames to a fixed size.
             ddagrab_blocked_ = true;
-            HrLog::Warn("Recording: full-GPU (ddagrab) capture is switched off for the rest of this "
+            hr::log::warn("Recording: full-GPU (ddagrab) capture is switched off for the rest of this "
                         "session - the next recording uses the normal capture pipeline.");
         }
         crashed_ = true;
@@ -2311,7 +2334,7 @@ void RecordingController::PollStats() {
         // The overlay feeder ended while ffmpeg still runs (nothing breaks - ffmpeg holds the last overlay
         // picture - but the overlays stop updating). Say so once.
         if (ovfeed_ && !ddagrab_gap_ && hr_ovf_state(ovfeed_) < 0 && hr_ff_is_running(ffproc_)) {
-            HrLog::Warn("Recording: the ddagrab overlay feed stopped - overlays keep showing their last picture.");
+            hr::log::warn("Recording: the ddagrab overlay feed stopped - overlays keep showing their last picture.");
             DestroyOverlayFeed();
         }
     } else {
@@ -2335,7 +2358,7 @@ void RecordingController::PollStats() {
     if (now_overloaded != overloaded_) {
         overloaded_ = now_overloaded;
         if (overloaded_) {
-            HrLog::Warn("Recording overloaded: dropping frames -- system can't keep up "
+            hr::log::warn("Recording overloaded: dropping frames -- system can't keep up "
                         "with capture/encode in real time.");
         }
     }
@@ -2361,14 +2384,14 @@ void RecordingController::PollStats() {
             if (auto_paused_by_silence_ && state_.paused) {
                 TogglePause();
                 auto_paused_by_silence_ = false;
-                HrLog::Info("Recording: mic is active again - auto-resumed.");
+                hr::log::info("Recording: mic is active again - auto-resumed.");
             }
         } else if (!state_.paused) {
             double quiet_for = std::chrono::duration<double>(now - last_loud_time_).count();
             if (quiet_for >= (double)state_.silence_duration_sec) {
                 TogglePause();
                 auto_paused_by_silence_ = true;
-                HrLog::Info("Recording: mic has been silent for " +
+                hr::log::info("Recording: mic has been silent for " +
                             std::to_string(state_.silence_duration_sec) + "s - auto-paused.");
             }
         }
@@ -2397,7 +2420,7 @@ void RecordingController::StopIdleProbe(bool resume_if_paused) {
     // Switching the option off while we hold the recording paused must not leave it paused for good.
     if (resume_if_paused && auto_paused_by_idle_ && state_.paused) {
         TogglePause();
-        HrLog::Info("Recording: auto-pause on idle was switched off - recording continues.");
+        hr::log::info("Recording: auto-pause on idle was switched off - recording continues.");
     }
     auto_paused_by_idle_ = false;
 }
@@ -2417,18 +2440,18 @@ void RecordingController::PollIdle() {
         if (idle_start_tried_) return;                 // already attempted for this recording
         idle_start_tried_ = true;
         if (ddagrab_active_) {
-            HrLog::Info("Recording: auto-pause on idle needs the normal capture pipeline; this recording uses full-GPU "
+            hr::log::info("Recording: auto-pause on idle needs the normal capture pipeline; this recording uses full-GPU "
                         "(ddagrab) capture, so it applies from the next recording.");
             return;
         }
         if (use_wgc_) {
-            HrLog::Info("Recording: auto-pause on idle is not available for window capture through Windows.Graphics."
+            hr::log::info("Recording: auto-pause on idle is not available for window capture through Windows.Graphics."
                         "Capture - the recording is not paused automatically.");
             return;
         }
         idle_probe_ = hr_dx_activity_start(0, capture_output_idx_);
         if (!idle_probe_) {
-            HrLog::Warn("Recording: auto-pause on idle could not start its screen probe - the recording is not "
+            hr::log::warn("Recording: auto-pause on idle could not start its screen probe - the recording is not "
                         "paused automatically.");
             return;
         }
@@ -2437,7 +2460,7 @@ void RecordingController::PollIdle() {
         c0.idle_sec = (double)state_.idle_duration_sec;
         idle_det_.SetConfig(c0);
         idle_det_.Reset(HrIdleNowSec());
-        HrLog::Info("Recording: auto-pause on idle is on - pauses after " + std::to_string((int)idle_det_.config().idle_sec) +
+        hr::log::info("Recording: auto-pause on idle is on - pauses after " + std::to_string((int)idle_det_.config().idle_sec) +
                     " s without screen changes (counts as activity: more than " +
                     HrIdleFmt(idle_det_.config().threshold_pct) + " % of the recorded area changing per second).");
         return;     // the probe needs a moment to deliver its first reading
@@ -2473,7 +2496,7 @@ void RecordingController::PollIdle() {
                 TogglePause();
                 if (state_.paused) {
                     auto_paused_by_idle_ = true;
-                    HrLog::Info("Recording: the screen has been still for " + std::to_string((int)idle_det_.config().idle_sec) +
+                    hr::log::info("Recording: the screen has been still for " + std::to_string((int)idle_det_.config().idle_sec) +
                                 " s (" + HrIdleFmt(rate) + " % of the area changing per second, limit " +
                                 HrIdleFmt(idle_det_.config().threshold_pct) + " %) - auto-paused.");
                 }
@@ -2483,10 +2506,10 @@ void RecordingController::PollIdle() {
             if (auto_paused_by_idle_ && state_.paused) {
                 TogglePause();
                 if (live)
-                    HrLog::Info("Recording: the screen is changing again (" + HrIdleFmt(rate) +
+                    hr::log::info("Recording: the screen is changing again (" + HrIdleFmt(rate) +
                                 " % of the area per second) - auto-resumed.");
                 else
-                    HrLog::Warn("Recording: auto-pause on idle lost its screen signal (display mode change, secure "
+                    hr::log::warn("Recording: auto-pause on idle lost its screen signal (display mode change, secure "
                                 "desktop, GPU reset) - recording continues; it pauses again once the signal is back "
                                 "and the screen is still.");
             }
@@ -2497,10 +2520,10 @@ void RecordingController::PollIdle() {
             if (!state_.paused && now - idle_last_log_sec_ >= 60.0) {
                 idle_last_log_sec_ = now;
                 if (live && idle_det_.rate_known() && rate >= idle_det_.config().threshold_pct)
-                    HrLog::Info("Recording: auto-pause on idle - the screen is active: " + HrIdleFmt(rate) +
+                    hr::log::info("Recording: auto-pause on idle - the screen is active: " + HrIdleFmt(rate) +
                                 " % of the area changing per second (limit " + HrIdleFmt(idle_det_.config().threshold_pct) + " %).");
                 else if (!live)
-                    HrLog::Info("Recording: auto-pause on idle - no screen signal from the probe, so it does not pause.");
+                    hr::log::info("Recording: auto-pause on idle - no screen signal from the probe, so it does not pause.");
             }
             break;
     }
@@ -2735,7 +2758,7 @@ bool RecordingController::StartInstantReplayEncoder(std::wstring &error_out) {
 
         if (hr_ff_start(replay_ff_) != 0) {
             why = L"Failed to start the Instant Replay encoder.";
-            HrLog::Error(ram ? "Instant Replay: ffmpeg (RAM buffer) process didn't start"
+            hr::log::error(ram ? "Instant Replay: ffmpeg (RAM buffer) process didn't start"
                              : "Instant Replay: ffmpeg segment-writer process didn't start");
             hr_ff_destroy(replay_ff_);
             replay_ff_ = nullptr;
@@ -2744,7 +2767,7 @@ bool RecordingController::StartInstantReplayEncoder(std::wstring &error_out) {
         intptr_t stdin_h = hr_ff_get_stdin_handle(replay_ff_);
         if (stdin_h == 0) {
             why = L"Failed to start the Instant Replay encoder.";
-            HrLog::Error("Instant Replay: ffmpeg stdin pipe handle unavailable");
+            hr::log::error("Instant Replay: ffmpeg stdin pipe handle unavailable");
             hr_ff_kill(replay_ff_);
             hr_ff_destroy(replay_ff_);
             replay_ff_ = nullptr;
@@ -2767,11 +2790,11 @@ bool RecordingController::StartInstantReplayEncoder(std::wstring &error_out) {
         std::wstring why;
         started = launch(true, why);
         if (started)
-            HrLog::Info("Instant Replay: buffer is kept in RAM (MPEG-TS, up to " + std::to_string(state_.replay_ram_mb) + " MB) - no temp files.");
+            hr::log::info("Instant Replay: buffer is kept in RAM (MPEG-TS, up to " + std::to_string(state_.replay_ram_mb) + " MB) - no temp files.");
         else
-            HrLog::Warn("Instant Replay: the RAM buffer could not start - using segment files in %TEMP% instead.");
+            hr::log::warn("Instant Replay: the RAM buffer could not start - using segment files in %TEMP% instead.");
     } else if (state_.replay_in_ram) {
-        HrLog::Info(std::string("Instant Replay: RAM buffer not used (") +
+        hr::log::info(std::string("Instant Replay: RAM buffer not used (") +
                     (buf_sec > kReplayRamMaxSec ? "buffer longer than 300 s" : "codec is not H.264 / HEVC") +
                     ") - segment files in %TEMP%.");
     }
@@ -2793,7 +2816,7 @@ void RecordingController::StopInstantReplayEncoder() {
     hr_pl_end_recording_segment(pipeline_, 3000);
     hr_ff_stop_graceful(replay_ff_);
     if (hr_ff_wait(replay_ff_, 3000) != 0 && hr_ff_is_running(replay_ff_)) {
-        HrLog::Warn("Instant Replay: segment writer didn't finish gracefully in time - killing it.");
+        hr::log::warn("Instant Replay: segment writer didn't finish gracefully in time - killing it.");
         hr_ff_kill(replay_ff_);
     }
     // The process is gone, so its stdout is at end-of-file and the reader ends; it must be joined before the
@@ -2819,16 +2842,16 @@ void RecordingController::StopInstantReplayEncoderAsync() {
         try {
             hr_ff_stop_graceful(h);
             if (hr_ff_wait(h, 3000) != 0 && hr_ff_is_running(h)) {
-                HrLog::Warn("Instant Replay: segment writer didn't finish gracefully in time - killing it.");
+                hr::log::warn("Instant Replay: segment writer didn't finish gracefully in time - killing it.");
                 hr_ff_kill(h);
             }
             if (ram) ram->join();      // before the ffmpeg object (= the pipe handle) goes away
             hr_ff_destroy(h);
         } catch (const std::exception &e) {
-            HrLog::Error(std::string("Instant Replay: stopping the segment writer threw (") +
+            hr::log::error(std::string("Instant Replay: stopping the segment writer threw (") +
                          e.what() + ") -- this pipeline is stopping instead of crashing the app.");
         } catch (...) {
-            HrLog::Error("Instant Replay: stopping the segment writer threw an unknown exception "
+            hr::log::error("Instant Replay: stopping the segment writer threw an unknown exception "
                          "-- this pipeline is stopping instead of crashing the app.");
         }
     });
@@ -2841,7 +2864,7 @@ bool RecordingController::EnableInstantReplay(std::wstring &error_out) {
         // running was ignored (the ring size is fixed when the encoder starts).
         const int want_sec = state_.replay_buffer_sec > 0 ? state_.replay_buffer_sec : 30;
         if (want_sec == replay_applied_buffer_sec_ || state_.recording) return true; // already running
-        HrLog::Info("Instant Replay: buffer length changed - restarting the buffer.");
+        hr::log::info("Instant Replay: buffer length changed - restarting the buffer.");
         DisableInstantReplay();
         instant_replay_enabled_ = true;
     }
@@ -2885,7 +2908,7 @@ bool RecordingController::EnableInstantReplay(std::wstring &error_out) {
 
     if (!StartInstantReplayEncoder(error_out)) return false;
     instant_replay_active_ = true;
-    HrLog::Info("Instant Replay: buffering started (" + std::to_string(state_.replay_buffer_sec) + "s buffer).");
+    hr::log::info("Instant Replay: buffering started (" + std::to_string(state_.replay_buffer_sec) + "s buffer).");
     return true;
 }
 
@@ -2911,7 +2934,7 @@ void RecordingController::DisableInstantReplay() {
         hr_audio_capture_to_wav(nullptr, nullptr); // stop buffering, discard the window
         hr_audio_set_max_buffer_sec(0);
     }
-    HrLog::Info("Instant Replay: stopped.");
+    hr::log::info("Instant Replay: stopped.");
 }
 
 // Cuts the replay audio (mic + system, mixed to one WAV) into `dir`. Shared by both Save Replay modes; the body is the
@@ -2988,13 +3011,13 @@ bool RecordingController::SaveReplay(std::wstring &error_out, std::wstring *out_
         }
         if (!wrote) {
             error_out = L"Couldn't write the replay buffer to the temp folder (disk full?).";
-            HrLog::Error("Instant Replay: writing the RAM buffer to " + NarrowFromWide(ts_path) + " failed");
+            hr::log::error("Instant Replay: writing the RAM buffer to " + NarrowFromWide(ts_path) + " failed");
             DeleteReplayDir(dir_to_read);
             return false;
         }
         segs.push_back(ts_path);
         audio_window_ms = (int)(sec * 1000.0);
-        HrLog::Info("Instant Replay: saving " + std::to_string((int)(total >> 20)) + " MB / " +
+        hr::log::info("Instant Replay: saving " + std::to_string((int)(total >> 20)) + " MB / " +
                     std::to_string((int)(sec + 0.5)) + " s from the RAM buffer" +
                     (st.capped ? " (the memory cap shortened it below the requested length - raise replay_ram_mb)" : "") + ".");
     } else {
@@ -3014,7 +3037,7 @@ bool RecordingController::SaveReplay(std::wstring &error_out, std::wstring *out_
         if (segs.empty()) {
             error_out = L"Instant Replay buffer is empty (nothing captured yet).";
             instant_replay_active_ = restarted;
-            if (!restarted) HrLog::Error(NarrowFromWide(L"Instant Replay: failed to resume buffering - " + restart_err));
+            if (!restarted) hr::log::error(NarrowFromWide(L"Instant Replay: failed to resume buffering - " + restart_err));
             // See DeleteReplayDir()'s comment - dir_to_read's run is over
             // either way (StartInstantReplayEncoder() above already moved
             // replay_dir_ on to a new folder), empty or not.
@@ -3076,7 +3099,7 @@ bool RecordingController::SaveReplay(std::wstring &error_out, std::wstring *out_
                          WideFromNarrow(audio_wav_a).c_str(), 0.0, 0.0) != 0) {
             RemoveFileUtf8(audio_wav_a);
         } else {
-            HrLog::Error("Instant Replay: merging the captured audio into the saved replay "
+            hr::log::error("Instant Replay: merging the captured audio into the saved replay "
                          "failed -- keeping '" + audio_wav_a + "' next to the (silent) clip "
                          "instead of losing the audio entirely.");
             keep_dir_for_audio_fallback = true;
@@ -3088,13 +3111,13 @@ bool RecordingController::SaveReplay(std::wstring &error_out, std::wstring *out_
         if (rd != std::wstring::npos) {
             const std::wstring mp4_copy = current_output_path_.substr(0, rd) + L".mp4";
             if (!hr_remux_copy(ffmpeg_path_.c_str(), current_output_path_.c_str(), mp4_copy.c_str()))
-                HrLog::Warn("Instant Replay: couldn't create the .mp4 copy - the .mkv is intact.");
+                hr::log::warn("Instant Replay: couldn't create the .mp4 copy - the .mkv is intact.");
         }
     }
 
     instant_replay_active_ = restarted;
     if (!restarted) {
-        HrLog::Error(NarrowFromWide(L"Instant Replay: failed to resume buffering after Save Replay - " + restart_err));
+        hr::log::error(NarrowFromWide(L"Instant Replay: failed to resume buffering after Save Replay - " + restart_err));
     }
 
     // See DeleteReplayDir()'s comment - dir_to_read's run is over either way
@@ -3103,11 +3126,11 @@ bool RecordingController::SaveReplay(std::wstring &error_out, std::wstring *out_
 
     if (!ok) {
         error_out = L"Couldn't save the replay (ffmpeg concat failed).";
-        HrLog::Error("Instant Replay: hr_concat_segments failed");
+        hr::log::error("Instant Replay: hr_concat_segments failed");
         return false;
     }
     if (out_saved_path) *out_saved_path = current_output_path_;
-    HrLog::Info("Instant Replay: saved -> " + NarrowFromWide(current_output_path_));
+    hr::log::info("Instant Replay: saved -> " + NarrowFromWide(current_output_path_));
     return true;
 }
 
@@ -3186,7 +3209,7 @@ void RecordingController::EnsurePreview() {
         if (preview_retry_streak_ < 1'000'000) ++preview_retry_streak_; // don't overflow if this runs for days
         if (preview_retry_streak_ >= kPreviewRetryBackoffAfter && !preview_unavailable_) {
             preview_unavailable_ = true;
-            HrLog::Warn("Preview: capture pipeline has failed to start " +
+            hr::log::warn("Preview: capture pipeline has failed to start " +
                         std::to_string(preview_retry_streak_) +
                         " times in a row - backing off retries. Common causes: "
                         "running over RDP/a virtual display, a just-changed display "
@@ -3223,9 +3246,9 @@ void RecordingController::TeardownPreview() {
         try {
             hr_pl_destroy(doomed);
         } catch (const std::exception &e) {
-            HrLog::Error(std::string("Preview teardown thread: uncaught exception (") + e.what() + ")");
+            hr::log::error(std::string("Preview teardown thread: uncaught exception (") + e.what() + ")");
         } catch (...) {
-            HrLog::Error("Preview teardown thread: uncaught unknown exception");
+            hr::log::error("Preview teardown thread: uncaught unknown exception");
         }
         preview_teardown_running_.store(false, std::memory_order_release);
     });
@@ -3312,7 +3335,7 @@ bool RecordingController::StartQuickTest(const std::string &codec_in, const std:
     hr_ff_set_pipe_input(qt_ffproc_, 1);
     if (hr_ff_start(qt_ffproc_) != 0) {
         error_out = L"Failed to start the ffmpeg process for the test.";
-        HrLog::Error("Quick test: ffmpeg process didn't start");
+        hr::log::error("Quick test: ffmpeg process didn't start");
         hr_ff_destroy(qt_ffproc_);
         qt_ffproc_ = nullptr;
         if (qt_preview_was_torn_down_) EnsurePreview();
@@ -3322,7 +3345,7 @@ bool RecordingController::StartQuickTest(const std::string &codec_in, const std:
     intptr_t ff_stdin = hr_ff_get_stdin_handle(qt_ffproc_);
     if (ff_stdin == 0) {
         error_out = L"Failed to start the ffmpeg process for the test.";
-        HrLog::Error("Quick test: ffmpeg stdin pipe handle unavailable");
+        hr::log::error("Quick test: ffmpeg stdin pipe handle unavailable");
         hr_ff_kill(qt_ffproc_);
         hr_ff_destroy(qt_ffproc_);
         qt_ffproc_ = nullptr;
@@ -3333,7 +3356,7 @@ bool RecordingController::StartQuickTest(const std::string &codec_in, const std:
     qt_pipeline_ = hr_pl_create(mw, mh, state_.target_fps, ff_stdin, 0, 0, idx);
     if (!qt_pipeline_ || !hr_pl_start(qt_pipeline_)) {
         error_out = L"Failed to start the capture pipeline for the test.";
-        HrLog::Error("Quick test: capture pipeline didn't start");
+        hr::log::error("Quick test: capture pipeline didn't start");
         hr_ff_kill(qt_ffproc_);
         hr_ff_destroy(qt_ffproc_);
         qt_ffproc_ = nullptr;
@@ -3355,7 +3378,7 @@ bool RecordingController::StartQuickTest(const std::string &codec_in, const std:
     if (duration_sec < 1) duration_sec = 1;
     qt_end_time_ = std::chrono::steady_clock::now() + std::chrono::seconds(duration_sec);
     qt_running_ = true;
-    HrLog::Info("Quick test: recording " + std::to_string(duration_sec) + "s at " +
+    hr::log::info("Quick test: recording " + std::to_string(duration_sec) + "s at " +
                 std::to_string(mw) + "x" + std::to_string(mh) + " with " +
                 NarrowFromWide(codec));
     return true;
@@ -3413,7 +3436,7 @@ RecordingController::QuickTestResult RecordingController::FinishQuickTest() {
         // about to be deleted anyway - a shorter budget before force-stopping is fine here.
         hr_ff_stop_graceful(qt_ffproc_);
         if (hr_ff_wait(qt_ffproc_, 5000) != 0) {
-            HrLog::Warn("Quick test: ffmpeg didn't finish on its own after 5s - stopping it.");
+            hr::log::warn("Quick test: ffmpeg didn't finish on its own after 5s - stopping it.");
         }
         hr_ff_destroy(qt_ffproc_);
         qt_ffproc_ = nullptr;
@@ -3472,7 +3495,7 @@ void RecordingController::RefreshPreviewSettings() {
             std::wstring replay_err;
             replay_back = EnableInstantReplay(replay_err);
             if (!replay_back) {
-                HrLog::Error(NarrowFromWide(L"Instant Replay: couldn't restart after the capture settings changed - " + replay_err));
+                hr::log::error(NarrowFromWide(L"Instant Replay: couldn't restart after the capture settings changed - " + replay_err));
             }
         }
         if (!replay_back) EnsurePreview();

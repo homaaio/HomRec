@@ -166,7 +166,7 @@ void hr_apipe_write(void *user, const int16_t *stereo, size_t frames) {
             s->q.pop_front();
             if (!s->overflow_logged) {
                 s->overflow_logged = true;
-                HrLog::Warn("Audio pipe: ffmpeg is not reading the audio fast enough - dropping the oldest audio "
+                hr::log::warn("Audio pipe: ffmpeg is not reading the audio fast enough - dropping the oldest audio "
                             "(the recording's sound will be cut / out of sync from here).");
             }
         }
@@ -207,7 +207,7 @@ int hr_apipe_finish(void *h, int timeout_ms) {
         { std::lock_guard<std::mutex> lk(s->mu); conn = s->connected; }
         const long long stalled = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now - t_progress).count();
         if (waited >= timeout_ms || (conn && stalled >= 2000)) {
-            HrLog::Warn(std::string("Audio pipe: ffmpeg did not take the last audio (") +
+            hr::log::warn(std::string("Audio pipe: ffmpeg did not take the last audio (") +
                         (conn ? "no progress for 2 s" : "it never opened the audio input") + ", waited " +
                         std::to_string(waited) + " ms) - cutting it off.");
             give_up = true;
