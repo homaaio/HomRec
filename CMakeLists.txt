@@ -105,6 +105,9 @@ set(HR_SOURCES
     src/ui/welcome_dialog.cpp
     src/ui/custom_messagebox.cpp
     src/ui/console_window.cpp
+    src/ui/console_commands.cpp
+    src/ui/console_hom.cpp
+    src/ui/console_system.cpp
     src/ui/pc_analytics_dialog.cpp
     src/ui/log_viewer_dialog.cpp
     src/ui/window_picker_dialog.cpp
@@ -130,10 +133,8 @@ set(HR_SOURCES
     src/core/app_logic.cpp
     src/core/capture_ctl.cpp
     src/core/pipeline.cpp
-    src/core/pipeline_capture.cpp
     src/core/pipeline_writer.cpp
-    src/core/pipeline_preview.cpp
-    src/core/pipeline_convert.cpp
+    src/core/pipeline_capture.cpp
     src/core/overlay_render.cpp
     src/core/webcam_enum.cpp
     src/core/webcam_capture.cpp
@@ -142,6 +143,7 @@ set(HR_SOURCES
     src/core/tools.cpp
     src/utils/ui_utils.cpp
     src/core/audio.cpp
+    src/core/audio_extra.cpp
     src/core/audio_pipe.cpp
     src/core/overlay_feed.cpp
     src/core/dxgi_capture.cpp
@@ -215,6 +217,7 @@ add_executable(homrec
     tools/homrec/homrec.cpp
     ffmpeg/ffmpeg_runner.cpp
     src/core/audio.cpp
+    src/core/audio_extra.cpp
     src/core/audio_pipe.cpp
     src/core/capture_ctl.cpp
     src/core/display_info.cpp
@@ -226,10 +229,8 @@ add_executable(homrec
     src/core/overlay_feed.cpp
     src/core/overlay_render.cpp
     src/core/pipeline.cpp
-    src/core/pipeline_capture.cpp
     src/core/pipeline_writer.cpp
-    src/core/pipeline_preview.cpp
-    src/core/pipeline_convert.cpp
+    src/core/pipeline_capture.cpp
     src/core/settings_registry.cpp
     src/core/tools.cpp
     src/core/webcam_capture.cpp
