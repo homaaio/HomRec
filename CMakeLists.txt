@@ -130,6 +130,10 @@ set(HR_SOURCES
     src/core/app_logic.cpp
     src/core/capture_ctl.cpp
     src/core/pipeline.cpp
+    src/core/pipeline_capture.cpp
+    src/core/pipeline_writer.cpp
+    src/core/pipeline_preview.cpp
+    src/core/pipeline_convert.cpp
     src/core/overlay_render.cpp
     src/core/webcam_enum.cpp
     src/core/webcam_capture.cpp
@@ -222,6 +226,10 @@ add_executable(homrec
     src/core/overlay_feed.cpp
     src/core/overlay_render.cpp
     src/core/pipeline.cpp
+    src/core/pipeline_capture.cpp
+    src/core/pipeline_writer.cpp
+    src/core/pipeline_preview.cpp
+    src/core/pipeline_convert.cpp
     src/core/settings_registry.cpp
     src/core/tools.cpp
     src/core/webcam_capture.cpp

@@ -1,8 +1,36 @@
 welcome to changelog :D
 
-[Unreleased]
+[Version 3.2.0] - 2026-12-12
+
+### Added
+- **Plugin hook arguments:** `on_recording_stop(path)` and `on_replay_saved(path)` now receive the saved file as a UTF-8
+  string. Handlers declared without a parameter keep working (Lua ignores extra arguments). Documented in
+  `docs/hr/plugins.md`. Not yet built or tested; on the crash-stop path the path is whatever the controller holds, not checked.
+
+### Fixed
+- **CLI recording settings:** `homrec start` never applied "Cursor", "GPU colour conversion" and "GPU overlays" to the
+  capture pipeline; they were only set by the main window's preview timer, which the CLI does not have. The pipeline
+  defaults (cursor off, GPU conversion off) were used whatever `homrec.hrc` said. `Start()` now applies the three values
+  once right after the pipeline is created, the same expressions `SyncOverlays()` uses. Found by reading the code after
+  a load test never logged the gpu_convert line. Not yet built or tested. CLI load-test numbers from before this change
+  are not comparable with later ones (`config_sha256` is the same, behaviour is not).
+- **Link error `undefined reference to hr_dx_output_adapter`:** the function was declared and called (the "display is on a
+  different GPU than the encoder" check in `TryStartDdagrab`) but not defined anywhere in the source. Added it to
+  `src/core/dxgi_capture.cpp`: it returns the vendor id and name of the first adapter that has the given DXGI output.
+  Not checked: not linked or run yet; the behaviour is my reading of the call site, not tested on a hybrid-GPU PC.
 
 ### Changed
+- **Load test: GPU counters per adapter (`tools/perf_sample.ps1`, `tools/perf_test.py`):** every GPU Engine counter
+  instance name contains the adapter's `<luid>_<phys_N>`, so the sampler now repeats the `homrec_gpu`, `ffmpeg_gpu`,
+  `app_gpu` and `proc_gpu_encode` sums once per adapter and appends columns such as
+  `homrec_gpu_luid_0x00000000_0x0000aa2a_phys_0` after the existing ones, which keep their names and meaning. The
+  LUID → adapter name / vendor / "drives the desktop" map is read from DXGI at start-up (PowerShell cannot call DXGI
+  COM methods itself, so the calls are in a small C# type compiled by `Add-Type`), written next to the CSV as
+  `<name>.adapters.json`, and copied into `run.json` as `gpu_adapters` together with per-adapter average / p95 / max
+  statistics. Checked in one 60 s `h264_nvenc` run on the development laptop: all of homrec's GPU counters were on the
+  Intel UHD adapter that drives `\\.\DISPLAY1` (23.25 % average), all of ffmpeg's on the RTX 3050 Ti that has no
+  outputs (71.9 %), the Microsoft Basic Render Driver stayed at 0, and the existing columns keep their names, order
+  and meaning. Runs recorded before this change have no per-adapter columns and no `gpu_adapters` in `run.json`.
 - internal: added a Windows CI workflow (`windows-ci.yml`), `CMakePresets.json`, `.clang-format` and `.editorconfig`;
   `LUA_LIB_DIR` falls back to the MSYS2 `lib` folder when `C:/lua54/lib` does not exist. No user-visible change.
   Not yet run: the workflow and the presets have not been executed on Windows.
@@ -22,40 +50,19 @@ welcome to changelog :D
   it shares `g_frame` and the `EVT_*` event types with the constructor. No logic change, no user-visible change.
   Checked: every original line appears once in the new files, each member function is defined once, braces balance.
   Compiled: all new files built in the MinGW build of 2026-12-08. Not checked: hr.exe was not run.
-
-### Fixed
-- **Link error `undefined reference to hr_dx_output_adapter`:** the function was declared and called (the "display is on a
-  different GPU than the encoder" check in `TryStartDdagrab`) but not defined anywhere in the source. Added it to
-  `src/core/dxgi_capture.cpp`: it returns the vendor id and name of the first adapter that has the given DXGI output.
-  Not checked: not linked or run yet; the behaviour is my reading of the call site, not tested on a hybrid-GPU PC.
-
-[Version 3.1.6] - 2026-12-01
-
-### Added
-- **Plugin hook arguments:** `on_recording_stop(path)` and `on_replay_saved(path)` now receive the saved file as a UTF-8
-  string. Handlers declared without a parameter keep working (Lua ignores extra arguments). Documented in
-  `docs/hr/plugins.md`. Not yet built or tested; on the crash-stop path the path is whatever the controller holds, not checked.
-
-### Fixed
-- **CLI recording settings:** `homrec start` never applied "Cursor", "GPU colour conversion" and "GPU overlays" to the
-  capture pipeline; they were only set by the main window's preview timer, which the CLI does not have. The pipeline
-  defaults (cursor off, GPU conversion off) were used whatever `homrec.hrc` said. `Start()` now applies the three values
-  once right after the pipeline is created, the same expressions `SyncOverlays()` uses. Found by reading the code after
-  a load test never logged the gpu_convert line. Not yet built or tested. CLI load-test numbers from before this change
-  are not comparable with later ones (`config_sha256` is the same, behaviour is not).
-
-### Changed
-- **Load test: GPU counters per adapter (`tools/perf_sample.ps1`, `tools/perf_test.py`):** every GPU Engine counter
-  instance name contains the adapter's `<luid>_<phys_N>`, so the sampler now repeats the `homrec_gpu`, `ffmpeg_gpu`,
-  `app_gpu` and `proc_gpu_encode` sums once per adapter and appends columns such as
-  `homrec_gpu_luid_0x00000000_0x0000aa2a_phys_0` after the existing ones, which keep their names and meaning. The
-  LUID → adapter name / vendor / "drives the desktop" map is read from DXGI at start-up (PowerShell cannot call DXGI
-  COM methods itself, so the calls are in a small C# type compiled by `Add-Type`), written next to the CSV as
-  `<name>.adapters.json`, and copied into `run.json` as `gpu_adapters` together with per-adapter average / p95 / max
-  statistics. Checked in one 60 s `h264_nvenc` run on the development laptop: all of homrec's GPU counters were on the
-  Intel UHD adapter that drives `\\.\DISPLAY1` (23.25 % average), all of ffmpeg's on the RTX 3050 Ti that has no
-  outputs (71.9 %), the Microsoft Basic Render Driver stayed at 0, and the existing columns keep their names, order
-  and meaning. Runs recorded before this change have no per-adapter columns and no `gpu_adapters` in `run.json`.
+- internal: version bumped to 3.2.0 (`src/ui/version.h`; the default `MyAppVersion` in `installer/HomRec.iss` was still 3.1.2 and is now 3.2.0).
+- internal: `src/core/pipeline.cpp` (2836 lines) split into `pipeline.cpp` (the exported `hr_pl_*` API), `pipeline_capture.cpp`
+  (`Pipeline::capture_loop`), `pipeline_writer.cpp` (`Pipeline::write_pipe`, `Pipeline::writer_loop`), `pipeline_preview.cpp`
+  (`Pipeline::update_preview`) and `pipeline_convert.cpp` (thumbnail converters, `bgra_downscale_band`). `struct Pipeline`, the
+  helper-DLL shims, `Yuv420pWorkerPool` and the shared globals are in the private `pipeline_internal.h`; the four member functions are
+  now defined out of class with their bodies unchanged. `static` became `inline` for the shared helpers/globals (one instance each,
+  as before) and `nv12_to_thumb` / `bgra_downscale_band` are now called across files. No logic change, no user-visible change.
+  Checked: every original line appears once in the new files except the hand-edited ones (member signatures,
+  `static` -> `inline`, closing braces); all six files pass `g++ -fsyntax-only -Wall -Wextra` with `-D_WIN32` against a stub `windows.h`
+  (this checks C++ syntax and names only, not the real Windows API); the original and the new objects export the same `hr_pl_*` symbols
+  and `ld -r` of the new objects reports no duplicate definitions; Linux `build.sh --test`: 9/9 tests pass (they do not build pipeline.cpp).
+  Not checked: the MinGW build of hr.exe / homrec.exe, running a recording, and whether calling `nv12_to_thumb` / `bgra_downscale_band`
+  across files changes preview CPU time (not measured).
 
 [Version 3.1.5] - 2026-11-28
 
