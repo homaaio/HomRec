@@ -1,3 +1,5 @@
+// pipeline.cpp - the C API of the capture pipeline (hr_pl_*). The Pipeline struct is in pipeline_internal.h,
+// its writer thread in pipeline_writer.cpp, its capture thread in pipeline_capture.cpp.
 #include "pipeline_internal.h"
 
 // ============================================================================

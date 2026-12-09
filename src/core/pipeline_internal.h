@@ -1,6 +1,9 @@
-// pipeline_internal.h - private to pipeline*.cpp. struct Pipeline and the file-local helpers that were
-// at the top of the old single pipeline.cpp. Nothing outside src/core/pipeline*.cpp includes this.
+// pipeline_internal.h - private to pipeline.cpp, pipeline_writer.cpp and pipeline_capture.cpp (the Pipeline
+// implementation is split across those files). Not for use by other code.
+// Everything below is moved unchanged from pipeline.cpp; the only edits are `inline` in place of `static` on
+// the helpers and globals (so every including .cpp can have them) and the out-of-line member declarations.
 #pragma once
+
 // NOMINMAX must come before any Windows header to avoid min/max macro conflicts
 #ifdef _WIN32
   #define WIN32_LEAN_AND_MEAN
@@ -36,16 +39,23 @@
 #include <functional>
 #include "../utils/log.h"
 #include "overlay_render.h"
-#include "wgc_capture.h"
-#include "nut_mux.h"
-#include "mf_encoder.h"
-#include "pic_pool.h"
+#include "wgc_capture.h"   // 2.4: Windows.Graphics.Capture window source
+#include "nut_mux.h"       // timestamped pipe to ffmpeg (see hr_pl_set_timestamped_pipe)
+#include "mf_encoder.h"   // in-process hardware encoder (see hr_pl_set_mf_sink)
+#include "pic_pool.h"     // converted pictures shared with the writer (no per-frame 3 MB copies)
 
 static constexpr int HR_DX_OK      =  0;
 static constexpr int HR_DX_TIMEOUT =  1;
 static constexpr int HR_DX_LOST    =  2;
 static constexpr int HR_DX_ERROR   = -1;
 
+// ---------------------------------------------------------------------------
+// Dynamic loader for helper DLLs
+// ---------------------------------------------------------------------------
+
+// PATCHED for static linking (see INTEGRATION_NOTES.md "internal DLL loading" finding):
+// this used to LoadLibraryW/GetProcAddress hr_dxgi_capture.dll / hr_encoder_helpers.dll /
+// hr_stopwatch.dll by filename at runtime.
 #ifdef _WIN32
 extern "C" {
     void *hr_dx_create(int adapter_idx, int output_idx);
@@ -98,6 +108,9 @@ extern "C" {
     int64_t hr_sw_elapsed_ns(void *handle);
 }
 
+// 2.4 - the DXGI duplication source and the Windows.Graphics.Capture window source share one
+// create / capture / size / reset / destroy shape. These wrappers pick the right one from the
+// handle itself, so every existing g_libs.dx_* call site in this file keeps working untouched.
 inline void PlDxDestroy(void *h) { if (HrWgcIsHandle(h)) HrWgcDestroy(h); else hr_dx_destroy(h); }
 inline int  PlDxCapture(void *h, uint8_t *buf, int timeout_ms) {
     return HrWgcIsHandle(h) ? HrWgcCapture(h, buf, timeout_ms) : hr_dx_capture(h, buf, timeout_ms);
@@ -130,7 +143,7 @@ struct LibHandles {
     int64_t (*sw_elapsed_ns)(void*)                     = &hr_sw_elapsed_ns;
 
     bool load(const wchar_t* /*base_dir*/) {
-        loaded = true;
+        loaded = true; // all statically linked - nothing can fail to "load" anymore
         return loaded;
     }
 };
@@ -147,7 +160,7 @@ inline bool ensure_libs() {
     return g_libs.loaded;
 }
 
-void bgra_downscale_band(const uint8_t* __restrict src, size_t src_stride,
+inline void bgra_downscale_band(const uint8_t* __restrict src, size_t src_stride,
                                  uint8_t*       __restrict dst,
                                  int sw, int sh, int dw, int dh,
                                  int dy0, int dy1);
@@ -176,6 +189,9 @@ public:
         threads_.clear();
     }
 
+    // Splits [0,total_rows) into worker_count()+1 bands (rounded up to a multiple of row_align
+    // - 2 for YUV's chroma-paired rows, 1 for anything else) and blocks until every worker-
+    // owned band AND the caller's own last band have run fn(y0,y1).
     template <class Fn>
     void RunBanded(long long total_pixels_hint, int total_rows, int row_align, Fn &&fn) {
         EnsureStarted(total_pixels_hint);
@@ -303,27 +319,148 @@ private:
     int total_rows_ = 0, band_h_ = 0;
     void (*convert_band_)(const uint8_t*, size_t, uint8_t*, int, int, int, int) = &hr_bgra_to_yuv420p_band_s;
 };
-#endif
+#endif  // _WIN32
+
+// Source indices for thumbnail sampling: for each of `dst` destination pixels, `n` points spread evenly
+// across its footprint in a source row/column of length `src` (out[d*n + k] is the k-th sample).
+inline void build_thumb_sample_idx(std::vector<int>& out, int dst, int src, int n)
+{
+    out.resize((size_t)dst * (size_t)n);
+    for (int d = 0; d < dst; ++d)
+        for (int k = 0; k < n; ++k) {
+            int64_t v = ((int64_t)(2 * n * d + 2 * k + 1) * src) / ((int64_t)2 * n * dst);
+            out[(size_t)d * n + k] = (int)(v >= src ? src - 1 : v);
+        }
+}
 
 // ---------------------------------------------------------------------------
-// BGRA->thumbnail (box-filter, no intermediate RGB buffer)
+// BGRA→thumbnail (box-filter, no intermediate RGB buffer)
 // ---------------------------------------------------------------------------
-// NV12 -> thumbnail and the box downscaler are defined in pipeline_convert.cpp.
 extern "C" void hr_bgra_to_thumb(const uint8_t *bgra, size_t stride, uint8_t *rgb, int sw, int sh, int dw, int dh);
 
+// `stride` = bytes per source row (the big frame's pitch when `bgra` points at a crop rectangle inside it).
+// The sampling and the SSE4.1 code live in encoder_helpers.c (hr_bgra_to_thumb).
 inline void bgra_to_thumb(const uint8_t* bgra, size_t stride, uint8_t* dst, int sw, int sh, int dw, int dh)
 {
     hr_bgra_to_thumb(bgra, stride, dst, sw, sh, dw, dh);
 }
-void nv12_to_thumb(const uint8_t* __restrict nv12,
-                   uint8_t*       __restrict dst,
-                   int sw, int sh, int dw, int dh);
 
+// NV12 -> thumbnail (RGB). Luma is averaged over up to 4x4 samples per destination pixel (same idea as
+// hr_bgra_to_thumb()'s non-integer path); chroma is already half-resolution, so it is taken at the
+// footprint's centre.
+inline void nv12_to_thumb(const uint8_t* __restrict nv12,
+                           uint8_t*       __restrict dst,
+                           int sw, int sh, int dw, int dh)
+{
+    if (sw <= 1 || sh <= 1 || dw <= 0 || dh <= 0) return;
+    const uint8_t* Y  = nv12;
+    const uint8_t* UV = nv12 + (size_t)sw * (size_t)sh;
+    auto c8 = [](int v) -> uint8_t { return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v)); };
+    const int nx = std::min(4, std::max(1, (sw + dw - 1) / dw));
+    const int ny = std::min(4, std::max(1, (sh + dh - 1) / dh));
+    static thread_local std::vector<int> xs, ys;
+    build_thumb_sample_idx(xs, dw, sw, nx);
+    build_thumb_sample_idx(ys, dh, sh, ny);
+    const int cnt = nx * ny;
+    for (int y = 0; y < dh; ++y) {
+        const int* yi = &ys[(size_t)y * ny];
+        const uint8_t* uvrow = UV + (size_t)(yi[ny / 2] / 2) * sw;
+        uint8_t* o = dst + (size_t)y * dw * 3;
+        for (int x = 0; x < dw; ++x) {
+            const int* xi = &xs[(size_t)x * nx];
+            int ysum = 0;
+            for (int j = 0; j < ny; ++j) {
+                const uint8_t* yrow = Y + (size_t)yi[j] * sw;
+                for (int i = 0; i < nx; ++i) ysum += yrow[xi[i]];
+            }
+            const int yavg = (ysum + cnt / 2) / cnt;
+            const int cx = xi[nx / 2] & ~1;
+            const int l  = (yavg - 16) * 298;
+            const int cb = (int)uvrow[cx + 0] - 128;
+            const int cr = (int)uvrow[cx + 1] - 128;
+            o[0] = c8((l + 409 * cr + 128) >> 8);
+            o[1] = c8((l - 100 * cb - 208 * cr + 128) >> 8);
+            o[2] = c8((l + 516 * cb + 128) >> 8);
+            o += 3;
+        }
+    }
+}
+
+inline void bgra_downscale_band(const uint8_t* __restrict src, size_t src_stride,
+                                 uint8_t*       __restrict dst,
+                                 int sw, int sh, int dw, int dh,
+                                 int dy0, int dy1)
+{
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    if (dy0 < 0) dy0 = 0;
+    if (dy1 > dh) dy1 = dh;
+    if (dy0 >= dy1) return;
+
+    if (sw == dw && sh == dh) {
+        // Whole-frame identity copy - independent per row, so still just copies this band's rows
+        // rather than special-casing a single whole-buffer memcpy (this path can now be entered
+        // from several worker threads at once, each with its own [dy0,dy1)).
+        std::memcpy(dst + (size_t)dy0 * dw * 4,
+                    src + (size_t)dy0 * src_stride,
+                    (size_t)(dy1 - dy0) * dw * 4);
+        return;
+    }
+
+    if ((sw % dw) == 0 && (sh % dh) == 0) {
+        int rx = sw / dw, ry = sh / dh;
+        int bsz = rx * ry;
+        for (int y = dy0; y < dy1; ++y) {
+            // same row-base hoist as bgra_to_thumb() above.
+            uint8_t* orow = dst + (size_t)y * dw * 4;
+            int sy0 = y * ry;
+            for (int x = 0; x < dw; ++x) {
+                uint32_t b = 0, g = 0, r = 0;
+                int sx0 = x * rx;
+                for (int by = 0; by < ry; ++by) {
+                    const uint8_t* row = src + (size_t)(sy0 + by) * src_stride + (size_t)sx0 * 4;
+                    for (int bx = 0; bx < rx; ++bx) {
+                        b += row[bx*4+0];
+                        g += row[bx*4+1];
+                        r += row[bx*4+2];
+                    }
+                }
+                uint8_t* o = orow + (size_t)x * 4;
+                o[0] = (uint8_t)(b / (uint32_t)bsz);
+                o[1] = (uint8_t)(g / (uint32_t)bsz);
+                o[2] = (uint8_t)(r / (uint32_t)bsz);
+                o[3] = 255;
+            }
+        }
+    } else {
+        // Nearest-neighbour fallback (non-integer ratio, e.g.
+        float rx = (float)sw / dw, ry = (float)sh / dh;
+        for (int y = dy0; y < dy1; ++y) {
+            int sy = (int)(y * ry); if (sy >= sh) sy = sh - 1;
+            const uint8_t* srow = src + (size_t)sy * src_stride;
+            uint8_t*       orow = dst + (size_t)y  * dw * 4;
+            for (int x = 0; x < dw; ++x) {
+                int sx = (int)(x * rx); if (sx >= sw) sx = sw - 1;
+                const uint8_t* s = srow + (size_t)sx * 4;
+                uint8_t*       d = orow + (size_t)x  * 4;
+                d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
+            }
+        }
+    }
+}
+
+[[maybe_unused]] inline void bgra_downscale(const uint8_t* __restrict src,
+                            uint8_t*       __restrict dst,
+                            int sw, int sh, int dw, int dh)
+{
+    bgra_downscale_band(src, (size_t)sw * 4, dst, sw, sh, dw, dh, 0, dh);
+}
+
+// Outstanding "handed-off" Pipelines - see hr_pl_destroy()'s handed_off/
+// leak_pl comments below for what this refers to.
 inline std::atomic<int> g_handed_off_pipelines{0};
 
 // Process-wide counter behind Pipeline::pv_seq.
 inline std::atomic<uint64_t> g_pv_seq_counter{0};
-
 
 // ---------------------------------------------------------------------------
 // Pipeline state
@@ -334,18 +471,28 @@ struct Pipeline {
     int pv_w  = 960, pv_h = 540;
     std::atomic<int> preview_fps{15};
 
+    // Whether anything is actually going to consume the live-preview thumbnail this pipeline
+    // produces (hr_pl_get_preview()).
     std::atomic<bool> preview_needed{true};
 
+    // The HomRec window is open but not the foreground window: nobody is watching closely, so the
+    // thumbnail is capped at kPreviewLowFps (set by the UI through hr_pl_set_preview_low()).
     std::atomic<bool> preview_low{false};
     static constexpr int kPreviewLowFps = 10;
 
+    // pipe_handle and `recording` are written by the UI thread
+    // (hr_pl_set_recording()/hr_pl_end_recording_segment()) while the capture and writer
+    // threads read - and the writer thread also zeroes - them, with no synchronisation at all.
     std::atomic<intptr_t> pipe_handle{0};
-    std::atomic<bool> recording{false};   // pipe open -> encode YUV; false -> preview only
+    std::atomic<bool> recording{false};   // pipe open → encode YUV; false → preview only
 
     std::atomic<bool> boost_priority{false};
     std::atomic<bool> light_cpu_path{false};
 
     int crop_x = 0, crop_y = 0, crop_w = 0, crop_h = 0;
+    // Guards the four crop_* fields above: hr_pl_set_capture_rect() runs on the UI thread
+    // while capture_loop() may be mid-frame on this pipeline (Start() re-targets an already-
+    // running preview pipeline).
     std::mutex crop_mtx;
 
     // "Effective" frame dimensions for THIS frame: src_w/src_h when crop_w==0, or
@@ -372,6 +519,9 @@ struct Pipeline {
 
     // Per-tick work frame (cropped window rect and/or overlays/cursor baked in).
     std::vector<uint8_t> work_buf;
+    // Pointer to the frame every downstream step reads this tick:
+    // bgra_buf.data() (no crop/overlay/cursor -- zero extra cost) or
+    // work_buf.data(). Set each tick in capture_loop(); read by update_preview().
     const uint8_t* frame_ptr = nullptr;
     size_t         frame_stride = 0;          // bytes per row of frame_ptr (a crop is read in place, so not always w*4)
     // The CPU path no longer bakes the pointer into the capture buffer (it is blended into the
@@ -379,6 +529,9 @@ struct Pipeline {
     bool pv_cursor = false;
     int  pv_cursor_ox = 0, pv_cursor_oy = 0;   // thumbnail source's top-left on the virtual desktop
 
+    // Overlays configured from the UI (RecordingController pushes the
+    // current list in via hr_pl_set_overlays whenever it changes -- drag,
+    // resize, or edited through the Overlay Manager dialog).
     std::mutex overlays_mtx;
     std::vector<HrOverlayDesc> overlays;
     OverlayCompositor overlay_compositor;
@@ -439,9 +592,12 @@ struct Pipeline {
     std::atomic<int64_t> frames_stalled{0};
     std::atomic<double>  fps_actual{0.0};
 
-
+    // ====== FRAME QUEUE FOR ASYNC WRITING ====== One queue entry = one converted YUV frame
+    // plus how many consecutive times it must be written to the pipe.
+    // A GPU picture travelling through the queue instead of `data` (in-process encoder, texture path):
+    // owns one COM reference to an ID3D11Texture2D, released when the frame is consumed or dropped.
     struct TexRef {
-        void *p = nullptr; // IUnknown* of an ID3D11Texture2D (opaque here)
+        void *p = nullptr;       // IUnknown* of an ID3D11Texture2D (opaque here)
         TexRef() = default;
         explicit TexRef(void *x) : p(x) {}
         TexRef(TexRef &&o) noexcept : p(o.p) { o.p = nullptr; }
@@ -546,10 +702,22 @@ struct Pipeline {
     std::mutex free_bufs_mtx;
     static constexpr size_t MAX_FREE_BUFS = 4;
 
+    // -------------------------------------------------------------------------
+    // Write raw bytes to pipe
+    // -------------------------------------------------------------------------
     bool write_pipe(const uint8_t* data, size_t total);
-    
+
+    // -------------------------------------------------------------------------
+    // Writer thread - consumes frames from queue and writes to pipe
+    // -------------------------------------------------------------------------
     void writer_loop();
+
+    // Update preview thumbnail - directly from BGRA, no intermediate RGB copy
+    // OPT: устранён bgra_to_rgb_inplace() и буфер rgb_pv
     void update_preview();
+
+    // -------------------------------------------------------------------------
+    // Main capture loop
+    // -------------------------------------------------------------------------
     void capture_loop();
 };
-
