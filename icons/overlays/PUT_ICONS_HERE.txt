@@ -1,0 +1,1 @@
+Put text.png, gif.png, image.png, webcam.png here (see ../README.md).
