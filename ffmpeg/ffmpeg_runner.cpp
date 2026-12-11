@@ -26,6 +26,7 @@
 #include <vector>
 #include <sstream>
 #include <mutex>
+#include <map>
 #include <thread>
 #include <chrono>
 #ifdef _WIN32
@@ -124,6 +125,8 @@ static bool _wants_hw_pixfmt(const std::string &codec_args);
 static std::wstring _utf8_to_wide(const std::string &s);
 extern "C" int hr_gpu_sched_set_process(void *hProcess, int level);
 extern "C" long hr_gpu_sched_last_status();
+// tools.cpp: one-frame D3D11 device + h264_nvenc + hwupload test (see hr_ff_start).
+extern "C" int hr_probe_nvenc_d3d11(const wchar_t *ffpath, int adapter_index);
 
 #ifdef _WIN32
 static bool _create_overlapped_stdin_pipe(HANDLE *out_read, HANDLE *out_write) {
@@ -335,6 +338,80 @@ static bool _wants_hw_pixfmt(const std::string &codec_args) {
            codec_args.find("amf")   != std::string::npos;
 }
 
+// D3D11-input NVENC: hr_build_codec_args_ex() (core/tools.cpp) adds
+// "-init_hw_device d3d11va=d3d:<n> -filter_hw_device d3d" to h264_nvenc when an NVIDIA
+// adapter was found. The runner then has to upload the NV12 frames to that device in the
+// filter graph, and must NOT emit the software "-pix_fmt nv12"/"-colorspace..." tail (it
+// forces a hw->sw conversion ffmpeg cannot do).
+static bool _has_nvenc_d3d11(const std::string &codec_args) {
+    return codec_args.find("h264_nvenc") != std::string::npos &&
+           codec_args.find("-init_hw_device d3d11va=d3d:") != std::string::npos;
+}
+
+// Same codec args with the D3D11 device options removed - the plain CUDA-input path.
+static std::string _strip_nvenc_d3d11(const std::string &codec_args) {
+    std::string out = codec_args;
+    size_t p = out.find("-init_hw_device d3d11va=d3d:");
+    if (p == std::string::npos) return out;
+    static const char kTail[] = "-filter_hw_device d3d";
+    size_t e = out.find(kTail, p);
+    if (e == std::string::npos) return out;
+    e += sizeof(kTail) - 1;
+    while (p > 0 && out[p - 1] == ' ') --p;
+    while (e < out.size() && out[e] == ' ') ++e;
+    out.erase(p, e - p);
+    return out;
+}
+
+// Adapter index from "-init_hw_device d3d11va=d3d:<n>"; -1 when absent/malformed.
+static int _nvenc_d3d11_adapter_index(const std::string &codec_args) {
+    static const char kMarker[] = "-init_hw_device d3d11va=d3d:";
+    size_t p = codec_args.find(kMarker);
+    if (p == std::string::npos) return -1;
+    p += sizeof(kMarker) - 1;
+    int v = 0;
+    bool any = false;
+    while (p < codec_args.size() && codec_args[p] >= '0' && codec_args[p] <= '9') {
+        v = v * 10 + (codec_args[p] - '0');
+        ++p;
+        any = true;
+    }
+    return any ? v : -1;
+}
+
+// Cached one-frame preflight of the D3D11-input NVENC combination (tools.cpp). One probe
+// costs ~0.3 s and would otherwise run on every Start(), so remember the verdict per
+// ffmpeg binary + adapter index for the lifetime of the process.
+static bool _nvenc_d3d11_device_ok(const std::string &ffmpeg_path, int adapter_index) {
+    static std::mutex mu;
+    static std::map<std::string, bool> cache;
+    const std::string key = ffmpeg_path + "#" + std::to_string(adapter_index);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        auto it = cache.find(key);
+        if (it != cache.end()) return it->second;
+    }
+    const bool ok =
+        hr_probe_nvenc_d3d11(_utf8_to_wide(ffmpeg_path).c_str(), adapter_index) != 0;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        cache[key] = ok;
+    }
+    return ok;
+}
+
+// True when this start would actually use the D3D11 upload path: nvenc args with the
+// device marker, a pipe input, no ddagrab, and no custom filter of its own (a custom
+// -vf/-filter would land after the hwupload). Checked on the args with the device
+// options removed - the marker itself contains "-filter_hw_device".
+static bool _uses_nvenc_d3d11(const FfmpegCtx *ctx) {
+    if (!_has_nvenc_d3d11(ctx->codec_args) || !ctx->pipe_input || ctx->gpu_capture)
+        return false;
+    const std::string base = _strip_nvenc_d3d11(ctx->codec_args);
+    return base.find("-vf") == std::string::npos &&
+           base.find("-filter") == std::string::npos;
+}
+
 // In that path the frames are D3D11/QSV BGRA surfaces and the HARDWARE ENCODER does the
 // RGB -> YUV conversion itself (Intel MFX / NVENC / AMF).
 // Muxer flags for crash-safe files. Only for a plain file output (Instant Replay brings its own -f / pipe).
@@ -381,6 +458,12 @@ static std::wstring _build_cmdline(const FfmpegCtx *ctx) {
 
     const wchar_t *raw_pixfmt = _wants_hw_pixfmt(ctx->codec_args) ? L"nv12" : L"yuv420p";
 
+    // D3D11-input NVENC is a pipe-path mode only. ddagrab already delivers D3D11 frames and
+    // keeps its encoder args exactly as before; a custom -vf/-filter would sit after the
+    // hwupload, so in that case the plain CUDA args are kept too (see _uses_nvenc_d3d11).
+    const bool nvenc_d3d11 = _uses_nvenc_d3d11(ctx);
+    const std::string nvenc_base_args = _strip_nvenc_d3d11(ctx->codec_args);
+
     ss << Q(ctx->ffmpeg_path);
 
     if (ctx->gpu_capture) {
@@ -415,7 +498,8 @@ static std::wstring _build_cmdline(const FfmpegCtx *ctx) {
             if (is_qsv) ss << L",hwmap=derive_device=qsv,format=qsv";
             ss << L"\"";
         }
-        if (!ctx->codec_args.empty()) ss << L" " << _utf8_to_wide(ctx->codec_args);
+        if (!ctx->codec_args.empty())
+            ss << L" " << _utf8_to_wide(_strip_nvenc_d3d11(ctx->codec_args));
         // Fix the colour tags of the encoded stream (limited range, BT.601) - see _ddagrab_vui_bsf().
         ss << _ddagrab_vui_bsf(ctx->codec_args);
         ss << _safe_mux_args(ctx);
@@ -450,15 +534,22 @@ static std::wstring _build_cmdline(const FfmpegCtx *ctx) {
 
     /* Codec args (already formatted, e.g. "-c:v libx264 -preset ultrafast …") */
     if (!ctx->codec_args.empty()) {
-        ss << L" " << _utf8_to_wide(ctx->codec_args);
+        // When the D3D11 upload path is not taken, emit the args exactly as before the
+        // device options were added (custom -vf/-filter fallback).
+        ss << L" " << _utf8_to_wide(nvenc_d3d11 ? ctx->codec_args : nvenc_base_args);
     }
 
     /* Pixel format for H.264 compatibility - matches raw_pixfmt above so
        hardware encoders receive NV12 directly instead of ffmpeg silently
-       re-converting from yuv420p. */
-    ss << L" -pix_fmt " << raw_pixfmt;
-    ss << L" -color_range tv -colorspace smpte170m"
-          L" -color_primaries smpte170m -color_trc smpte170m";
+       re-converting from yuv420p. In the D3D11-input path the frames are
+       uploaded to the GPU instead, and these software output options would
+       force a hw->sw conversion ffmpeg cannot do - colour tags are stamped
+       on the uploaded frames with setparams below. */
+    if (!nvenc_d3d11) {
+        ss << L" -pix_fmt " << raw_pixfmt;
+        ss << L" -color_range tv -colorspace smpte170m"
+              L" -color_primaries smpte170m -color_trc smpte170m";
+    }
           
     {
         std::wstring vf;
@@ -469,6 +560,11 @@ static std::wstring _build_cmdline(const FfmpegCtx *ctx) {
         if (ctx->pipe_input && ctx->pipe_ts) {
             if (!vf.empty()) vf += L",";
             vf += L"fps=" + std::to_wstring(ctx->fps > 0 ? ctx->fps : 30);
+        }
+        if (nvenc_d3d11) {
+            if (!vf.empty()) vf += L",";
+            vf += L"format=nv12,hwupload,setparams=range=tv:colorspace=smpte170m"
+                  L":color_primaries=smpte170m:color_trc=smpte170m";
         }
         if (!vf.empty()) ss << L" -vf " << vf;
     }
@@ -823,6 +919,18 @@ HR_EXPORT int hr_ff_start(void *handle) {
         else hr::log::warn("Recording: could not create the overlay pipe for ffmpeg ddagrab.");
     }
 #endif
+    // D3D11-input NVENC preflight: a bad device/adapter/encoder combination only fails once
+    // the first frame reaches the encoder, which is long after this function returns (the
+    // real ffmpeg blocks probing the pipe input). Test it up front with one tiny frame and
+    // fall back to the current CUDA input arguments if it fails. Cached per ffmpeg+adapter.
+    if (_uses_nvenc_d3d11(ctx)) {
+        const int idx = _nvenc_d3d11_adapter_index(ctx->codec_args);
+        if (idx < 0 || !_nvenc_d3d11_device_ok(ctx->ffmpeg_path, idx)) {
+            hr::log::warn("Recording: the D3D11 NVENC device test failed - using the CUDA input arguments.");
+            ctx->codec_args = _strip_nvenc_d3d11(ctx->codec_args);
+        }
+    }
+
     std::wstring cmdline = _build_cmdline(ctx);
 
 #ifdef _WIN32

@@ -1728,6 +1728,26 @@ HR_EXPORT int hr_dx_adapter_count() {
 #endif
 }
 
+HR_EXPORT int hr_dx_nvidia_adapter_index() {
+#ifdef _WIN32
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1),
+               reinterpret_cast<void **>(factory.GetAddressOf()))))
+        return -1;
+    ComPtr<IDXGIAdapter1> a;
+    for (UINT i = 0; factory->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; ++i) {
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(a->GetDesc1(&desc)) &&
+            !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+            desc.VendorId == 0x10DE /* NVIDIA */)
+            return (int)i;
+    }
+    return -1;
+#else
+    return -1;
+#endif
+}
+
 // -------------------------------------------------------------------------
 // hr_dx_output_count
 // --------------------------------------------------------------------------
