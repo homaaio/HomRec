@@ -20,6 +20,11 @@ welcome to changelog :D
   Not checked: not linked or run yet; the behaviour is my reading of the call site, not tested on a hybrid-GPU PC.
 
 ### Changed
+- **h264_nvenc recordings use the D3D11 input path:** when an NVIDIA adapter is present, the NV12 frames are
+  uploaded to it (`d3d11va`, `hwupload`) instead of the CUDA input path. Live 120 s static + TF2 test: ffmpeg
+  peak WS 198/214 -> 105/110 MB, private 327/345 -> 214/217 MB, same args otherwise, 1x speed, colour tags
+  `tv`/`smpte170m` (now also primaries/transfer). A one-frame preflight falls back to the previous CUDA args if
+  the device/encoder combination fails. hevc_nvenc/av1_nvenc and ddagrab are unchanged. See `logs/perf/phase3/report.md`.
 - **Load test: GPU counters per adapter (`tools/perf_sample.ps1`, `tools/perf_test.py`):** every GPU Engine counter
   instance name contains the adapter's `<luid>_<phys_N>`, so the sampler now repeats the `homrec_gpu`, `ffmpeg_gpu`,
   `app_gpu` and `proc_gpu_encode` sums once per adapter and appends columns such as
