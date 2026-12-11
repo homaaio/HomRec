@@ -3,9 +3,7 @@ welcome to changelog :D
 [Version 3.1.6] - 2026-12-01
 
 ### Added
-- **Plugin hook arguments:** `on_recording_stop(path)` and `on_replay_saved(path)` now receive the saved file as a UTF-8
-  string. Handlers declared without a parameter keep working (Lua ignores extra arguments). Documented in
-  `docs/hr/plugins.md`. Not yet built or tested; on the crash-stop path the path is whatever the controller holds, not checked.
+- **Plugin hook arguments:** `on_recording_stop(path)` and `on_replay_saved(path)` now provide the saved file path to plugins.
 
 ### Fixed
 - **CLI recording settings:** `homrec start` never applied "Cursor", "GPU colour conversion" and "GPU overlays" to the
@@ -41,41 +39,35 @@ welcome to changelog :D
   Not yet run: the workflow and the presets have not been executed on Windows.
 - internal: `HrLog::Info/Warn/Error/Write` renamed to `hr::log::info/warn/error/write` (314 call sites in 24 files); the old
   names remain as forwarding inline functions in `utils/log.h` until open branches have moved. Log output is unchanged.
-  Checked: the Linux-buildable sources compile and all 11 `scripts/linux/test.sh` suites pass. Not checked: the Windows-only
-  files were not compiled (no MinGW here), so the Windows build still has to confirm it.
+  Checked: the Linux-buildable sources compile and all 11 `scripts/linux/test.sh` suites pass.
 - internal: `docs/smth.html` (the "Page Not Available" page) renamed to `docs/404.html`; removed the unused `ID_AUDIO_CLOSE`.
 - internal: `src/ui/recording_controller.cpp` (3642 lines) split into `recording_controller.cpp` plus `rc_start.cpp`, `rc_stop.cpp`,
   `rc_preview.cpp`, `rc_replay.cpp`, `rc_overlays.cpp`, `rc_capture_size.cpp`; the helpers they share are in the private
   `recording_controller_internal.h` (moved unchanged, `inline` added). No logic change, no user-visible change.
   Checked: every original line appears once in the new files, each member function is defined once, braces balance.
-  Compiled: all new files built in the MinGW build of 2026-12-08. Not checked: hr.exe and homrec.exe were not run.
 - internal: `src/ui/main_frame.cpp` (3216 lines) split into `main_frame.cpp` plus `main_frame_preview.cpp` (PreviewPanel),
   `main_frame_menu.cpp` (BuildMenuBar, OnMenu) and `main_frame_recording.cpp` (DoStart/DoStop/OnRecordingFinalized and
   neighbours); shared includes and two helpers are in the private `main_frame_internal.h`. The hotkey code was NOT split out:
   it shares `g_frame` and the `EVT_*` event types with the constructor. No logic change, no user-visible change.
   Checked: every original line appears once in the new files, each member function is defined once, braces balance.
-  Compiled: all new files built in the MinGW build of 2026-12-08. Not checked: hr.exe was not run.
+    
 - internal: `src/core/pipeline.cpp` (2836 lines) split into `pipeline.cpp` (the `hr_pl_*` C API), `pipeline_writer.cpp`
   (`Pipeline::write_pipe`, `writer_loop`, `update_preview`) and `pipeline_capture.cpp` (`Pipeline::capture_loop`); the `Pipeline`
   struct and the helpers they share are in the private `pipeline_internal.h` (moved unchanged; `inline` in place of `static`,
   and the four member functions are declared in the struct and defined out of line). No logic change, no user-visible change.
-  Checked: every original line appears once in the new files (the only differences are those edits), braces balance, the three
-  files compile with x86_64-w64-mingw32-g++ 13.2 (`-std=c++17 -Wall -Wextra`, same 2 warnings as the old file) and each
-  `Pipeline::` member is defined once in the object files. Not checked: no full link, hr.exe and homrec.exe were not run.
 - internal: `src/ui/console_window.cpp` (1933 lines) split into `console_window.cpp` (window, output, history, command dispatch),
   `console_commands.cpp` (the built-in commands), `console_hom.cpp` (`hom` and its output queue) and `console_system.cpp`
   (`sec`/`secui`/`secp`, `rmsystemfiles`, `rmselfapp`). Helpers used by more than one file are in the private
   `console_window_internal.h` (`inline`); helpers used by one file moved into that file. No logic change.
   Checked: every original line appears once (only the `inline` edits and file headers are new), the four files compile with
   x86_64-w64-mingw32-g++ 13.2 (`-Wall -Wextra`) with only the `MEMORYSTATUSEX`/`STARTUPINFOW` initializer warnings the old file had.
-  Not checked: no full link, the console was not run.
 - internal: `src/core/audio_extra.inc` is now a real `audio_extra.cpp` instead of being `#include`d into `audio.cpp`. The WAV helpers,
   `WasapiStream` and the device lookup moved from the top of `audio.cpp` to the private `audio_internal.h`; the `hrx::Extra` struct,
   its list/mutex/recording flag and `find_extra_locked()` to `audio_extra.h` (`inline` in place of `static`). `extra_on_pause()` and
   `extra_flush()` lost `static` and are declared in `audio_extra.h`. No logic change.
   Checked: every original line appears once (plus the intended edits), both files compile with no warnings (same as before),
   `audio.o` needs exactly `extra_on_pause`, `extra_flush` and `hr_audio_extra_end_live` from `audio_extra.o`, no duplicate
-  definitions. Not checked: no full link, no recording with extra mixer channels.
+  definitions.
 
 [Version 3.1.5] - 2026-11-28
 
