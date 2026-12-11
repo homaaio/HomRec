@@ -19,6 +19,10 @@
   #define HR_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 
+// dxgi_capture.cpp: DXGI index of the first NVIDIA adapter (-1 = none), the same index
+// ffmpeg's "-init_hw_device d3d11va=d3d:<n>" takes.
+extern "C" int hr_dx_nvidia_adapter_index(void);
+
 // Internal: run a command, return combined stdout+stderr output
 struct RunResult {
     bool  started   = false;  // CreateProcessW succeeded
@@ -250,6 +254,25 @@ HR_EXPORT int hr_probe_ddagrab(const wchar_t* ffpath)
     return res.find(L"ddagrab") != std::wstring::npos ? 1 : 0;
 }
 
+// hr_probe_nvenc_d3d11 1 if this ffmpeg + adapter can do the D3D11-input NVENC path.
+// Opens the d3d11va device on `adapter_index`, uploads one tiny lavfi frame and encodes
+// it with h264_nvenc. A bad device/adapter only shows up once a frame reaches the
+// encoder (with a pipe input the real ffmpeg blocks probing the input first), so the
+// caller has to run this before launching the recording process - see ffmpeg_runner.cpp.
+HR_EXPORT int hr_probe_nvenc_d3d11(const wchar_t* ffpath, int adapter_index)
+{
+    if (!ffpath || !*ffpath || adapter_index < 0) return 0;
+    std::wstring cmd =
+        L"\"" + std::wstring(ffpath) + L"\" -hide_banner -loglevel error"
+        L" -init_hw_device d3d11va=d3d:" + std::to_wstring(adapter_index) +
+        L" -filter_hw_device d3d"
+        L" -f lavfi -i color=black:s=320x240:r=60:d=1"
+        L" -c:v h264_nvenc -vf format=nv12,hwupload -frames:v 1 -f null -";
+    RunResult rr;
+    run_cmd_ex(cmd, 10000, &rr);
+    return rr.ok() ? 1 : 0;
+}
+
 // hr_build_codec_args
 // Returns space-separated ffmpeg argument string in out_buf.
 HR_EXPORT int hr_build_codec_args_ex(const wchar_t* codec,
@@ -279,6 +302,19 @@ HR_EXPORT int hr_build_codec_args_ex(const wchar_t* codec,
         int cq = 32 - (int)((quality < 0 ? 0 : (quality > 100 ? 100 : quality)) / 100.0 * 15);
         // -bf 0: with B-frames ffmpeg's resident memory was ~130 MB higher (1080p60 test: 326 vs 198 MB).
         ss << L" -preset p4 -tune hq -rc vbr -cq " << cq << L" -b:v 0 -spatial_aq 1 -aq-strength 8 -bf 0 -surfaces 2 -g " << gop;
+        // h264_nvenc: take the frames as D3D11 textures on the NVIDIA adapter instead of CUDA.
+        // The CUDA input path keeps a second full-frame copy inside ffmpeg; uploading the same
+        // NV12 frames through hwupload roughly halved ffmpeg's peak memory in the 2026-12
+        // perf campaign (peak WS 119 vs 226 MB, private 229 vs 368 MB, same bitrate/quality).
+        // ffmpeg_runner.cpp adds the matching "format=nv12,hwupload,setparams=..." filter and
+        // drops the software -pix_fmt/-colorspace tail when it sees this. It also strips these
+        // two options again for the ddagrab path and retries with the CUDA args if ffmpeg
+        // rejects the device at startup. hevc_nvenc/av1_nvenc stay on the CUDA path (untested).
+        if (c == L"h264_nvenc") {
+            const int d3d_idx = hr_dx_nvidia_adapter_index();
+            if (d3d_idx >= 0)
+                ss << L" -init_hw_device d3d11va=d3d:" << d3d_idx << L" -filter_hw_device d3d";
+        }
     } else if (is_qsv) {
         // This used to pass "-qp N".
         int w = enc_w > 0 ? enc_w : 1920;
