@@ -26,6 +26,9 @@
 #include <atomic>
 #include <thread>
 #include <chrono>
+#include <mutex>
+#include <string>
+#include <utility>
 #include "gpu_overlay.h"   // overlays blended on the GPU (HrGpuLayer / HrGpuOverlay)
 
 #ifdef _WIN32
@@ -1466,8 +1469,21 @@ struct DxActivityProbe {
     std::atomic<int> live{0};                        /* 1 = a duplication is held and answering     */
     std::atomic<int> rx{0}, ry{0}, rw{0}, rh{0};     /* watched rectangle, output-relative; w<=0: all */
     int ox = 0, oy = 0;                              /* top-left of the output on the virtual desktop (probe thread only) */
+    std::mutex diag_mu;                              /* guards diag                                 */
+    std::string diag;                                /* why the probe is (not) live, for the log    */
     std::thread th;
 };
+
+static void activity_set_diag(DxActivityProbe *p, const std::string &s) {
+    std::lock_guard<std::mutex> lk(p->diag_mu);
+    p->diag = s;
+}
+
+static std::string activity_hex(HRESULT hr) {
+    char b[16];
+    std::snprintf(b, sizeof(b), "0x%08lX", (unsigned long)hr);
+    return b;
+}
 
 /* Redraws inside HomRec's own windows (the recording timer, level meters) are not screen activity. */
 struct ActivityOwnWin { DWORD pid; long ox, oy; std::vector<RECT> *out; };
@@ -1503,33 +1519,116 @@ static void activity_sleep(DxActivityProbe *p, int ms) {
         Sleep(20);
 }
 
+/* The (adapter, output) pairs the probe may duplicate: the one asked for first, then - exactly as hr_dx_create()
+ * does for the capture - every other adapter that lists a monitor at the same desktop position. On a PC with two
+ * GPUs (laptop: Intel iGPU + NVIDIA) Windows can list a monitor under an adapter that does not drive it;
+ * DuplicateOutput then fails with DXGI_ERROR_UNSUPPORTED and only the adapter that really drives the monitor
+ * works. Without this the probe stayed "not live" for ever on such a PC and auto-pause never paused. */
+static void activity_candidates(IDXGIFactory1 *factory, int adapter_idx, int output_idx,
+                                std::vector<std::pair<int, int>> &out) {
+    out.clear();
+    out.emplace_back(adapter_idx, output_idx);
+    DXGI_OUTPUT_DESC want{};
+    {
+        ComPtr<IDXGIAdapter1> a;
+        ComPtr<IDXGIOutput> o;
+        if (FAILED(factory->EnumAdapters1((UINT)adapter_idx, &a)) ||
+            FAILED(a->EnumOutputs((UINT)output_idx, &o)) ||
+            FAILED(o->GetDesc(&want)))
+            return;                                    /* position unknown: the requested pair is all we have */
+    }
+    for (UINT ai = 0; ai < 16; ++ai) {
+        ComPtr<IDXGIAdapter1> a;
+        if (FAILED(factory->EnumAdapters1(ai, &a))) break;
+        for (UINT oi = 0; oi < 16; ++oi) {
+            ComPtr<IDXGIOutput> o;
+            if (FAILED(a->EnumOutputs(oi, &o))) break;
+            if ((int)ai == adapter_idx && (int)oi == output_idx) continue;
+            DXGI_OUTPUT_DESC d{};
+            if (FAILED(o->GetDesc(&d))) continue;
+            if (d.DesktopCoordinates.left == want.DesktopCoordinates.left &&
+                d.DesktopCoordinates.top  == want.DesktopCoordinates.top)
+                out.emplace_back((int)ai, (int)oi);
+        }
+    }
+}
+
+/* One attempt on one (adapter, output). On failure `stage` names the call that failed and the HRESULT is returned. */
+static HRESULT activity_try(IDXGIFactory1 *factory, int ai, int oi, ComPtr<ID3D11Device> &dev,
+                            ComPtr<IDXGIOutputDuplication> &dup, ComPtr<IDXGIOutput> &output,
+                            const char *&stage) {
+    dev.Reset(); dup.Reset(); output.Reset();
+    ComPtr<IDXGIAdapter1> adapter;
+    HRESULT hr = factory->EnumAdapters1((UINT)ai, &adapter);
+    if (FAILED(hr)) { stage = "EnumAdapters1"; return hr; }
+    D3D_FEATURE_LEVEL fl = (D3D_FEATURE_LEVEL)0;
+    hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                           nullptr, 0, D3D11_SDK_VERSION, &dev, &fl, nullptr);
+    if (FAILED(hr)) { stage = "D3D11CreateDevice"; return hr; }
+    hr = adapter->EnumOutputs((UINT)oi, &output);
+    if (FAILED(hr)) { stage = "EnumOutputs"; return hr; }
+    ComPtr<IDXGIOutput1> output1;
+    hr = output.As(&output1);
+    if (FAILED(hr)) { stage = "IDXGIOutput1"; return hr; }
+    /* The capture retries these a few times (another duplication of the same output may still be settling). */
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        hr = output1->DuplicateOutput(dev.Get(), &dup);
+        if (SUCCEEDED(hr)) return S_OK;
+        if (hr != E_ACCESSDENIED &&
+            hr != static_cast<HRESULT>(DXGI_ERROR_ACCESS_DENIED) &&
+            hr != static_cast<HRESULT>(DXGI_ERROR_NOT_CURRENTLY_AVAILABLE) &&
+            hr != static_cast<HRESULT>(DXGI_ERROR_SESSION_DISCONNECTED) &&
+            hr != E_INVALIDARG)
+            break;
+        Sleep(20);
+    }
+    stage = "DuplicateOutput";
+    return hr;
+}
+
 static bool activity_open(DxActivityProbe *p, ComPtr<ID3D11Device> &dev,
                           ComPtr<IDXGIOutputDuplication> &dup, int &w, int &h, bool &rotated) {
     dup.Reset();
     dev.Reset();
     ComPtr<IDXGIFactory1> factory;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(factory.GetAddressOf()))))
+    const HRESULT fhr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(factory.GetAddressOf()));
+    if (FAILED(fhr)) {
+        activity_set_diag(p, "CreateDXGIFactory1 failed " + activity_hex(fhr));
         return false;
-    ComPtr<IDXGIAdapter1> adapter;
-    if (FAILED(factory->EnumAdapters1((UINT)p->adapter_idx, &adapter))) return false;
-    D3D_FEATURE_LEVEL fl = (D3D_FEATURE_LEVEL)0;
-    if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
-                                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
-                                 &dev, &fl, nullptr)))
-        return false;
-    ComPtr<IDXGIOutput> output;
-    if (FAILED(adapter->EnumOutputs((UINT)p->output_idx, &output))) return false;
-    ComPtr<IDXGIOutput1> output1;
-    if (FAILED(output.As(&output1))) return false;
-    if (FAILED(output1->DuplicateOutput(dev.Get(), &dup))) return false;
-    DXGI_OUTPUT_DESC od{};
-    if (SUCCEEDED(output->GetDesc(&od))) { p->ox = od.DesktopCoordinates.left; p->oy = od.DesktopCoordinates.top; }
-    DXGI_OUTDUPL_DESC dd{};
-    dup->GetDesc(&dd);
-    w = (int)dd.ModeDesc.Width;
-    h = (int)dd.ModeDesc.Height;
-    rotated = (dd.Rotation != DXGI_MODE_ROTATION_IDENTITY && dd.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED);
-    return w > 0 && h > 0;
+    }
+    std::vector<std::pair<int, int>> cands;
+    activity_candidates(factory.Get(), p->adapter_idx, p->output_idx, cands);
+
+    std::string failures;                              /* what went wrong on the pairs tried before the one that worked */
+    for (const auto &c : cands) {
+        ComPtr<IDXGIOutput> output;
+        const char *stage = "";
+        const HRESULT hr = activity_try(factory.Get(), c.first, c.second, dev, dup, output, stage);
+        if (FAILED(hr)) {
+            if (!failures.empty()) failures += "; ";
+            failures += "adapter " + std::to_string(c.first) + " output " + std::to_string(c.second) + ": " +
+                        stage + " failed " + activity_hex(hr);
+            continue;
+        }
+        DXGI_OUTPUT_DESC od{};
+        if (SUCCEEDED(output->GetDesc(&od))) { p->ox = od.DesktopCoordinates.left; p->oy = od.DesktopCoordinates.top; }
+        DXGI_OUTDUPL_DESC dd{};
+        dup->GetDesc(&dd);
+        w = (int)dd.ModeDesc.Width;
+        h = (int)dd.ModeDesc.Height;
+        rotated = (dd.Rotation != DXGI_MODE_ROTATION_IDENTITY && dd.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED);
+        std::string ok = "watching adapter " + std::to_string(c.first) + " output " + std::to_string(c.second);
+        if (!failures.empty()) ok += " (earlier attempts failed: " + failures + ")";
+        activity_set_diag(p, ok);
+        if (w > 0 && h > 0) return true;
+        dup.Reset(); dev.Reset();
+        failures += (failures.empty() ? "" : "; ") + std::string("adapter ") + std::to_string(c.first) +
+                    " output " + std::to_string(c.second) + ": the duplication reports a 0x0 size";
+    }
+    dup.Reset();
+    dev.Reset();
+    activity_set_diag(p, failures);
+    return false;
 }
 
 static void activity_thread(DxActivityProbe *p) {
@@ -1585,6 +1684,7 @@ static void activity_thread(DxActivityProbe *p) {
                 continue;
             }
             if (FAILED(hr)) {                         /* access lost / invalid call / anything else */
+                activity_set_diag(p, "AcquireNextFrame failed " + activity_hex(hr) + ", reopening");
                 dup.Reset(); dev.Reset();
                 p->live.store(0, std::memory_order_relaxed);
                 activity_sleep(p, 500);
@@ -1692,6 +1792,27 @@ HR_EXPORT int hr_dx_activity_read(void *handle, unsigned long long *changed_px, 
     (void)handle;
     if (changed_px) *changed_px = 0;
     if (area_px)    *area_px = 0;
+    return 0;
+#endif
+}
+
+// One line of text for the log: which adapter / output the probe watches, or which call failed with which
+// HRESULT on every adapter / output it tried. Empty before the first attempt. Returns the length written.
+HR_EXPORT int hr_dx_activity_diag(void *handle, char *buf, int buf_len) {
+    if (buf && buf_len > 0) buf[0] = '\0';
+#ifdef _WIN32
+    if (!handle || !buf || buf_len <= 0) return 0;
+    auto *p = static_cast<DxActivityProbe *>(handle);
+    std::string s;
+    {
+        std::lock_guard<std::mutex> lk(p->diag_mu);
+        s = p->diag;
+    }
+    if ((int)s.size() >= buf_len) s.resize((size_t)buf_len - 1);
+    std::memcpy(buf, s.c_str(), s.size() + 1);
+    return (int)s.size();
+#else
+    (void)handle;
     return 0;
 #endif
 }

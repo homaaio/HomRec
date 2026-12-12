@@ -164,6 +164,7 @@ extern "C" {
     void *hr_dx_activity_start(int adapter_idx, int output_idx);
     void  hr_dx_activity_set_rect(void *h, int x, int y, int w, int h2);
     int   hr_dx_activity_read(void *h, unsigned long long *changed_px, unsigned long long *area_px);
+    int   hr_dx_activity_diag(void *h, char *buf, int buf_len);   // which adapter/output, or which call failed (HRESULT)
     void  hr_dx_activity_stop(void *h);
     void hr_ff_set_gpu_capture(void *h, int enable, int output_idx, int off_x, int off_y,
                                 int w, int h2, int draw_mouse);

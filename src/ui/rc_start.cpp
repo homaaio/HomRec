@@ -541,6 +541,7 @@ bool RecordingController::Start(std::wstring &error_out) {
     auto_paused_by_silence_ = false;
     auto_paused_by_idle_ = false;
     idle_start_tried_ = false;     // PollIdle() starts the screen probe on its first tick, if the option is on
+    idle_live_logged_ = false;
     hr::log::info("Recording started -> " + NarrowFromWide(current_output_path_) +
                 " (" + std::to_string(output_w_) + "x" + std::to_string(output_h_) +
                 " @ " + std::to_string(state_.target_fps) + "fps, captured at " +
