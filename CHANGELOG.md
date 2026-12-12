@@ -16,6 +16,9 @@ welcome to changelog :D
   different GPU than the encoder" check in `TryStartDdagrab`) but not defined anywhere in the source. Added it to
   `src/core/dxgi_capture.cpp`: it returns the vendor id and name of the first adapter that has the given DXGI output.
   Not checked: not linked or run yet; the behaviour is my reading of the call site, not tested on a hybrid-GPU PC.
+- **Fixed auto-pause for multi-GPU setups:** the idle screen probe now checks the requested adapter/output, then
+  searches other adapters for the monitor at the same desktop position. Reported on a laptop with an external monitor.
+  Syntax-checked with MinGW; hybrid-GPU behaviour is not runtime-tested on this system.
 
 ### Changed
 - **h264_nvenc recordings use the D3D11 input path:** when an NVIDIA adapter is present, the NV12 frames are
