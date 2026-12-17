@@ -14,7 +14,9 @@
 #include "x11/x11_record.h"
 #include "../../ui/version.h"
 
+#include <cerrno>
 #include <chrono>
+#include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -93,6 +95,18 @@ int CmdPaths() {
     return 0;
 }
 
+// Whole-string integer parse: "abc", "12x", "" and values that do not fit an int are rejected
+// (atoi() answers 0 or overflows without a word).
+bool ParseInt(const char *s, int *out) {
+    if (!s || !*s) return false;
+    char *end = nullptr;
+    errno = 0;
+    const long v = std::strtol(s, &end, 10);
+    if (errno != 0 || *end != '\0' || v < INT_MIN || v > INT_MAX) return false;
+    *out = (int)v;
+    return true;
+}
+
 volatile std::sig_atomic_t g_stop = 0;
 void OnSignal(int) { g_stop = 1; }
 
@@ -117,12 +131,10 @@ bool ParseStartArgs(int argc, char **argv, StartArgs *a, std::string *err) {
             a->output = v;
         } else if (k == "--fps") {
             const char *v = value(); if (!v) return false;
-            a->fps = std::atoi(v);
-            if (a->fps < 1 || a->fps > 240) { *err = "--fps must be 1..240"; return false; }
+            if (!ParseInt(v, &a->fps) || a->fps < 1 || a->fps > 240) { *err = "--fps must be a number from 1 to 240"; return false; }
         } else if (k == "--seconds") {
             const char *v = value(); if (!v) return false;
-            a->seconds = std::atoi(v);
-            if (a->seconds < 1) { *err = "--seconds must be 1 or more"; return false; }
+            if (!ParseInt(v, &a->seconds) || a->seconds < 1) { *err = "--seconds must be a whole number, 1 or more"; return false; }
         } else if (k == "--region") {
             const char *v = value(); if (!v) return false;
             if (std::sscanf(v, "%d,%d,%dx%d", &a->x, &a->y, &a->w, &a->h) != 4 ||
@@ -175,6 +187,13 @@ int CmdStart(int argc, char **argv) {
     EnsureDir(LogDir());
     const std::string log = LogDir() + "/ffmpeg_x11grab.log";
 
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = OnSignal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+
     auto proc = CreateChildProcess();
     SpawnSpec spec;
     spec.exe         = FindFfmpeg();
@@ -184,13 +203,6 @@ int CmdStart(int argc, char **argv) {
         std::fprintf(stderr, "homrec: cannot start ffmpeg: %s\n", err.c_str());
         return 1;
     }
-
-    struct sigaction sa;
-    std::memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = OnSignal;          // no SA_RESTART: a signal ends the Wait() sleep early
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
 
     std::printf("Recording %s at %d fps to %s\n", a.region ? "a region" : "the screen", a.fps, o.output.c_str());
     std::printf(a.seconds > 0 ? "Stops by itself after %d s (Ctrl+C stops earlier)\n" : "Press Ctrl+C to stop and save\n",
@@ -202,6 +214,8 @@ int CmdStart(int argc, char **argv) {
     while (!proc->Wait(200)) {
         const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         if (g_stop || (a.seconds > 0 && el >= a.seconds)) {
+            struct stat probe;
+            if (stat(o.output.c_str(), &probe) != 0 && el < 5.0) continue;
             asked_to_stop = true;
             proc->RequestStop();           // ffmpeg finishes the MP4 (it has no index before that)
             break;

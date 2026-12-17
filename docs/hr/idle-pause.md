@@ -66,6 +66,23 @@ Recording: auto-pause on idle - the screen is active: 0.310 % of the area changi
 If it pauses too often, lower `idle_threshold_pct`; if it never pauses, raise it above the value the log shows
 for your "still" screen.
 
+When the probe cannot read the screen, the log says so and, in brackets, why?
+
+```
+Recording: auto-pause on idle - no screen signal from the probe, so it does not pause (adapter 0 output 1: DuplicateOutput failed 0x887A0004; adapter 1 output 0: DuplicateOutput failed 0x887A0022).
+```
+
+and when it works, once per recording, which adapter and output it watches:
+
+```
+Recording: auto-pause on idle - the screen probe is running (watching adapter 1 output 0 (earlier attempts failed: adapter 0 output 1: DuplicateOutput failed 0x887A0004)).
+```
+
+The probe is independent of the video codec and of the encoder. On a PC with two graphics cards (a laptop with an
+Intel iGPU and an NVIDIA GPU) Windows may list a monitor under a card that does not drive it, so the probe tries
+every adapter that lists a monitor at the same desktop position, like the capture does. If you still see "no screen
+signal", send the text in brackets, it names the failing call and its error code.
+
 ## Does it slow the PC?
 
 Only while the option is on **and** a recording is running. Then HomRec holds a second Windows desktop duplication of

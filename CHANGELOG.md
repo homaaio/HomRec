@@ -19,6 +19,13 @@ welcome to changelog :D
 - **Fixed auto-pause for multi-GPU setups:** the idle screen probe now checks the requested adapter/output, then
   searches other adapters for the monitor at the same desktop position. Reported on a laptop with an external monitor.
   Syntax-checked with MinGW; hybrid-GPU behaviour is not runtime-tested on this system.
+- **Linux recording reliability:** Install signal handlers before starting ffmpeg and wait up to 5 s for its output file
+  before stopping it, preventing orphaned recordings and incomplete MP4s on Ctrl+C or short `--seconds` runs.
+  `--fps` and `--seconds` now reject non-integers and values outside the `int` range. Verified with Xvfb: five
+  1-second recordings are playable, Ctrl+C saves cleanly with no leftover ffmpeg, and six invalid inputs return clear
+  errors.
+- internal: `scripts/tests/test_x11_record.cpp` now waits for the output file before sending SIGINT, avoiding a cold-start
+  race. All 11 Linux test suites pass with ASan and UBSan.
 
 ### Changed
 - **h264_nvenc recordings use the D3D11 input path:** when an NVIDIA adapter is present, the NV12 frames are
