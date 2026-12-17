@@ -102,7 +102,8 @@ TEST_CASE("records a real (Xvfb) screen, odd size is cut to even") {
     fs.exe  = "ffmpeg";
     fs.args = BuildX11GrabArgs(o);
     REQUIRE(ff->Start(fs, nullptr));
-    usleep(2000 * 1000);
+    for (int i = 0; i < 200 && stat(out.c_str(), &st) != 0; ++i) usleep(50 * 1000);
+        usleep(1500 * 1000);
     ff->RequestStop();
     REQUIRE(ff->Wait(10000));
     xvfb->Kill();
