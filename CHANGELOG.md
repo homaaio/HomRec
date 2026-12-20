@@ -1,6 +1,6 @@
 welcome to changelog :D
 
-[Version 3.1.6] - 2026-12-01
+[Version 3.1.6] - 2026-12-20
 
 ### Added
 - **Plugin hook arguments:** `on_recording_stop(path)` and `on_replay_saved(path)` now provide the saved file path to plugins.
@@ -46,7 +46,6 @@ welcome to changelog :D
   and meaning. Runs recorded before this change have no per-adapter columns and no `gpu_adapters` in `run.json`.
 - internal: added a Windows CI workflow (`windows-ci.yml`), `CMakePresets.json`, `.clang-format` and `.editorconfig`;
   `LUA_LIB_DIR` falls back to the MSYS2 `lib` folder when `C:/lua54/lib` does not exist. No user-visible change.
-  Not yet run: the workflow and the presets have not been executed on Windows.
 - internal: `HrLog::Info/Warn/Error/Write` renamed to `hr::log::info/warn/error/write` (314 call sites in 24 files); the old
   names remain as forwarding inline functions in `utils/log.h` until open branches have moved. Log output is unchanged.
   Checked: the Linux-buildable sources compile and all 11 `scripts/linux/test.sh` suites pass.
