@@ -279,7 +279,8 @@ HR_EXPORT int hr_build_codec_args_ex(const wchar_t* codec,
                                       int quality, int fps, int cpu_count,
                                       int enc_w, int enc_h,
                                       wchar_t* out_buf, int buf_chars,
-                                      const wchar_t* preset_override)
+                                      const wchar_t* preset_override,
+                                      const wchar_t* nvenc_preset)
 {
     if (!codec || !out_buf || buf_chars < 2) return 0;
 
@@ -300,8 +301,13 @@ HR_EXPORT int hr_build_codec_args_ex(const wchar_t* codec,
 
     if (is_nvenc) {
         int cq = 32 - (int)((quality < 0 ? 0 : (quality > 100 ? 100 : quality)) / 100.0 * 15);
+        // Opt-in NVENC preset (AppState::nvenc_preset): p1..p7, anything else falls back to p4.
+        std::wstring nv_preset = L"p4";
+        if (nvenc_preset && nvenc_preset[0] == L'p' && nvenc_preset[1] >= L'1' &&
+            nvenc_preset[1] <= L'7' && nvenc_preset[2] == L'\0')
+            nv_preset = nvenc_preset;
         // -bf 0: with B-frames ffmpeg's resident memory was ~130 MB higher (1080p60 test: 326 vs 198 MB).
-        ss << L" -preset p4 -tune hq -rc vbr -cq " << cq << L" -b:v 0 -spatial_aq 1 -aq-strength 8 -bf 0 -surfaces 2 -g " << gop;
+        ss << L" -preset " << nv_preset << L" -tune hq -rc vbr -cq " << cq << L" -b:v 0 -spatial_aq 1 -aq-strength 8 -bf 0 -surfaces 2 -g " << gop;
         // h264_nvenc: take the frames as D3D11 textures on the NVIDIA adapter instead of CUDA.
         // The CUDA input path keeps a second full-frame copy inside ffmpeg; uploading the same
         // NV12 frames through hwupload roughly halved ffmpeg's peak memory in the 2026-12
@@ -360,7 +366,7 @@ HR_EXPORT int hr_build_codec_args(const wchar_t* codec,
                                    const wchar_t* preset_override)
 {
     return hr_build_codec_args_ex(codec, quality, fps, cpu_count, 0, 0,
-                                  out_buf, buf_chars, preset_override);
+                                  out_buf, buf_chars, preset_override, nullptr);
 }
 
 static double probe_duration_sec(const std::wstring& ffpath, const std::wstring& path)
