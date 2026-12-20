@@ -85,6 +85,7 @@ These have no checkbox. Change them from the console (`Ctrl+Shift+T`) or by edit
 | Section | Keys |
 |---|---|
 | `[recording_extra]` | `auto_pause_on_silence`, `silence_threshold_db`, `silence_duration_sec`, `idle_threshold_pct` (sensitivity of [idle-pause.md](idle-pause.md); the on/off switch and the seconds are in Settings > Advanced), `scheduled_start_enabled`, `scheduled_start_time`, `post_record_hook_enabled`, `post_record_hook_type`, `post_record_hook_path`, `replay_in_ram`, `replay_ram_mb` |
+| `[ui_toggles]` | `show_update_button` (default `true`; the bottom-bar **Update** link that appears when a newer version exists, alias `update_button`) |
 | `[video]` | `ddagrab_pause`, `mf_encoder` (experimental in-process Media Foundation encoder) |
 
 ## Presets

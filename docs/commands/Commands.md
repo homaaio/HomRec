@@ -127,6 +127,9 @@ inwid target_fps = 60      -> target_fps = 60
 The value is written to the settings file immediately. `auto_pause_on_silence`, `replay_buffer_sec` and the rest of the
 keys are listed in [../hr/settings-reference.md](../hr/settings-reference.md).
 
+For example, `inwid show_update_button false` hides the bottom-bar **Update** link that appears when a new version is
+available (see [../hr/getting-started.md](../hr/getting-started.md), section Updating).
+
 Key bindings to console commands are created in **Settings > Hotkeys**.
 
 ## `cfg\` scripts

@@ -506,6 +506,7 @@ by key).
 | `show_audio_panel` | boolean |  |  |
 | `show_overlays_panel` | boolean |  |  |
 | `show_scenes_panel` | boolean |  |  |
+| `show_update_button` | boolean | `update_button` |  |
 | `notify_sound` | boolean |  |  |
 | `notify_flash` | boolean |  |  |
 | `hint_no_overlay` | boolean |  |  |

@@ -139,6 +139,10 @@ All four function keys can be changed in **Settings > Hotkeys**.
 
 ## 7. Updating
 
+- **Update button:** HomRec checks GitHub once at startup. If a newer version exists, an **Update** link appears in the
+  bottom bar (left of the version number). Clicking it does the same as **Help > Check for Updates**. It stays hidden
+  when you are up to date or the check fails. To never show it, run `inwid show_update_button false` in the console
+  (`Ctrl+Shift+T`); `inwid show_update_button true` brings it back. The menu entry keeps working either way.
 - **Installed copy:** **Help > Check for Updates**. HomRec asks GitHub for the latest release, downloads the Setup
   `.exe` attached to it and upgrades in place.
 - **Portable copy:** it cannot update itself. HomRec tells you so and offers to open the release page. Download the
