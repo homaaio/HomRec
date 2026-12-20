@@ -336,3 +336,4 @@ build.cmd
 tools/commits.*
 # sampler output (tools/perf_sample*.ps1 -OutFile obs_samples.csv)
 obs_samples.csv
+tools/local/
