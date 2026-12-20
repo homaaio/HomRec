@@ -47,6 +47,7 @@
 static constexpr int HR_DX_OK      =  0;
 static constexpr int HR_DX_TIMEOUT =  1;
 static constexpr int HR_DX_LOST    =  2;
+static constexpr int HR_DX_NEED_OUT = 3;
 static constexpr int HR_DX_ERROR   = -1;
 
 // ---------------------------------------------------------------------------
@@ -87,6 +88,7 @@ extern "C" {
     int   hr_dx_gpu_ready(void *handle);
     int   hr_dx_capture_nv12(void *handle, uint8_t *out_nv12, int timeout_ms,
                               int src_l, int src_t, int src_r, int src_b);
+    void  hr_dx_nv12_invalidate(void *handle);
     // In-process (Media Foundation) encoder hand-off - see dxgi_capture.cpp (hr_mf_* come from mf_encoder.h).
     void *hr_dx_get_d3d_device(void *handle);
     int   hr_dx_capture_nv12_tex(void *handle, int timeout_ms, int src_l, int src_t, int src_r, int src_b,
@@ -700,7 +702,7 @@ struct Pipeline {
 
     std::queue<std::vector<uint8_t>> free_bufs;
     std::mutex free_bufs_mtx;
-    static constexpr size_t MAX_FREE_BUFS = 4;
+    static constexpr size_t MAX_FREE_BUFS = 1;
 
     // -------------------------------------------------------------------------
     // Write raw bytes to pipe
