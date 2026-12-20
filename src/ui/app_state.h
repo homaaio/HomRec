@@ -128,6 +128,8 @@ struct AppState {
     std::string video_codec        = "libx264";
     std::string hw_accel           = "auto";
     std::string enc_preset         = "ultrafast";
+    // NVENC preset (p1..p7; default p4 = ffmpeg's own default). Terminal / cfg only (`nvenc_preset=p2`).
+    std::string nvenc_preset       = "p4";
     int         enc_crf            = 18;
     std::string custom_ffmpeg_args;
     std::string pix_fmt            = "yuv420p";

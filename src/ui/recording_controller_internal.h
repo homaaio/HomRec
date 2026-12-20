@@ -38,7 +38,8 @@ extern "C" {
                              wchar_t *out_buf, int buf_chars, const wchar_t *preset_override);
     int hr_build_codec_args_ex(const wchar_t *codec, int quality, int fps, int cpu_count,
                                 int enc_w, int enc_h,
-                                wchar_t *out_buf, int buf_chars, const wchar_t *preset_override);
+                                wchar_t *out_buf, int buf_chars, const wchar_t *preset_override,
+                                const wchar_t *nvenc_preset);
     int hr_merge_av(const wchar_t *ffpath, const wchar_t *video_file, const wchar_t *audio_file,
                      double real_elapsed_sec, double av_start_skew_sec);
     // Same as hr_merge_av, plus (mp4_copy_path != null) writes the .mp4 copy in the same ffmpeg pass.

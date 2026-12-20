@@ -239,9 +239,10 @@ std::wstring RecordingController::BuildCodecArgs(const std::wstring &codec) {
     GetSystemInfo(&si);
     // state_.enc_preset (the "Encoder preset" dropdown, same tab)
     std::wstring preset = WideFromNarrow(state_.enc_preset);
+    std::wstring nv_preset = WideFromNarrow(state_.nvenc_preset);
     hr_build_codec_args_ex(codec.c_str(), state_.quality, state_.target_fps,
                             (int)si.dwNumberOfProcessors, output_w_, output_h_,
-                            buf, 512, preset.c_str());
+                            buf, 512, preset.c_str(), nv_preset.c_str());
     std::wstring args = buf;
     // Opt-in (AppState::qsv_low_power): fixed-function VDENC encoding for Intel QSV. Only touches
     // the auto-built args - custom_ffmpeg_args (returned above) is used verbatim.
@@ -957,9 +958,10 @@ bool RecordingController::StartQuickTest(const std::string &codec_in, const std:
         SYSTEM_INFO si;
         GetSystemInfo(&si);
         std::wstring wpreset = WideFromNarrow(preset);
+        std::wstring w_nv_preset = WideFromNarrow(state_.nvenc_preset);
         hr_build_codec_args_ex(codec.c_str(), state_.quality, state_.target_fps,
                                 (int)si.dwNumberOfProcessors, mw, mh,
-                                buf, 512, wpreset.c_str());
+                                buf, 512, wpreset.c_str(), w_nv_preset.c_str());
         codec_args = buf;
     }
 

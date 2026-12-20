@@ -168,6 +168,7 @@ const std::vector<SettingDef> &All() {
         v.push_back(StrField("video_codec", "video", &AppState::video_codec));
         v.push_back(StrField("hw_accel", "video", &AppState::hw_accel));
         v.push_back(StrField("enc_preset", "video", &AppState::enc_preset));
+        v.push_back(StrField("nvenc_preset", "video", &AppState::nvenc_preset));
         v.push_back(IntField("enc_crf", "video", &AppState::enc_crf));
         v.push_back(StrField("custom_ffmpeg_args", "video", &AppState::custom_ffmpeg_args, {}, /*sensitive=*/true));
         v.push_back(StrField("pix_fmt", "video", &AppState::pix_fmt));
