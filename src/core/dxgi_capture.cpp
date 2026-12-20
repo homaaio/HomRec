@@ -38,10 +38,11 @@
 #endif
 
 /* Return codes from hr_dx_capture */
-static constexpr int HR_DX_OK      =  0;
-static constexpr int HR_DX_TIMEOUT =  1;
-static constexpr int HR_DX_LOST    =  2;
-static constexpr int HR_DX_ERROR   = -1;
+static constexpr int HR_DX_OK       =  0;
+static constexpr int HR_DX_TIMEOUT  =  1;
+static constexpr int HR_DX_LOST     =  2;
+static constexpr int HR_DX_NEED_OUT =  3;   /* null-output probe: a picture needs to be read back */
+static constexpr int HR_DX_ERROR    = -1;
 
 #ifdef _WIN32
 static HRESULT g_last_dx_error = S_OK;
@@ -134,6 +135,7 @@ struct DxCapCtx {
     bool nv_out_valid    = false;       /* caller's NV12 buffer holds a coherent frame */
     bool nv_rect_valid   = false;
     RECT nv_last_rect{0, 0, 0, 0};
+    ULONGLONG nv_last_new_tick = 0;     /* last new/redrawn NV12 picture (idle stage release) */
     uint64_t st_gpu_frames = 0;
 
     /* ---- in-process encoder hand-off (Media Foundation, see hr_dx_capture_nv12_tex) ----------
@@ -245,6 +247,29 @@ struct DxCapCtx {
         return box;
     }
 
+    /* Creates the two CPU-path BGRA staging textures on first use (the GPU NV12 path
+     * never touches them). */
+    bool ensure_staging() {
+        if (staging[0] && staging[1]) return true;
+        if (!device || width <= 0 || height <= 0) return false;
+        staging[0].Reset();
+        staging[1].Reset();
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width          = (UINT)width;
+        td.Height         = (UINT)height;
+        td.MipLevels      = 1;
+        td.ArraySize      = 1;
+        td.Format         = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc     = {1, 0};
+        td.Usage          = D3D11_USAGE_STAGING;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        HRESULT hr = device->CreateTexture2D(&td, nullptr, &staging[0]);
+        if (FAILED(hr)) { g_last_dx_error = hr; return false; }
+        hr = device->CreateTexture2D(&td, nullptr, &staging[1]);
+        if (FAILED(hr)) { staging[0].Reset(); g_last_dx_error = hr; return false; }
+        return true;
+    }
+
     /* ---------------- GPU path helpers ---------------- */
 
     void gpu_release() {
@@ -258,6 +283,7 @@ struct DxCapCtx {
         desk_valid = false;
         nv_have_pending = false; nv_pending = -1; nv_write = 0;
         nv_out_valid = false;    nv_rect_valid = false;
+        nv_last_new_tick = GetTickCount64();
         for (auto &t : mf_pool) t.Reset();
         mf_pool_count = 0; mf_pool_next = 0;
         mf_picture_pending = false; mf_have_picture = false;
@@ -312,11 +338,9 @@ struct DxCapCtx {
         nd.Usage = D3D11_USAGE_DEFAULT;
         nd.BindFlags = D3D11_BIND_RENDER_TARGET;   /* required for a VP output view */
         if (FAILED(device->CreateTexture2D(&nd, nullptr, &nv12_tex))) { gpu_release(); return false; }
-        nd.Usage = D3D11_USAGE_STAGING;
-        nd.BindFlags = 0;
-        nd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (FAILED(device->CreateTexture2D(&nd, nullptr, &nv_stage[0])) ||
-            FAILED(device->CreateTexture2D(&nd, nullptr, &nv_stage[1]))) { gpu_release(); return false; }
+        /* The CPU read-back staging texture is created on demand (nv_stage[0]); the second
+         * one is only needed by the MF texture-path preview ring (see hr_dx_nv12_preview). */
+        if (!ensure_nv_stage(0)) { gpu_release(); return false; }
 
         D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC iv{};
         iv.FourCC = 0;
@@ -422,8 +446,23 @@ struct DxCapCtx {
         return SUCCEEDED(hr);
     }
 
+    /* Creates nv_stage[slot] (NV12 staging texture) on demand. */
+    bool ensure_nv_stage(int slot) {
+        if (nv_stage[slot]) return true;
+        if (!device || nv_w < 2 || nv_h < 2) return false;
+        D3D11_TEXTURE2D_DESC nd{};
+        nd.Width = (UINT)nv_w; nd.Height = (UINT)nv_h;
+        nd.MipLevels = 1; nd.ArraySize = 1;
+        nd.Format = DXGI_FORMAT_NV12;
+        nd.SampleDesc = {1, 0};
+        nd.Usage = D3D11_USAGE_STAGING;
+        nd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        return SUCCEEDED(device->CreateTexture2D(&nd, nullptr, &nv_stage[slot]));
+    }
+
     /* vp_blt() + queue a copy into nv_stage[slot] (CPU read-back path). */
     bool nv_blit(const RECT &src_in, int slot) {
+        if (!ensure_nv_stage(slot)) return false;
         if (!vp_blt(src_in)) return false;
         context->CopyResource(nv_stage[slot].Get(), nv12_tex.Get());
         return true;
@@ -516,21 +555,6 @@ struct DxCapCtx {
         height = (int)dd.ModeDesc.Height;
         rotated = (dd.Rotation != DXGI_MODE_ROTATION_IDENTITY &&
                    dd.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED);
-
-        /* (Re)create both staging textures */
-        D3D11_TEXTURE2D_DESC td{};
-        td.Width          = (UINT)width;
-        td.Height         = (UINT)height;
-        td.MipLevels      = 1;
-        td.ArraySize      = 1;
-        td.Format         = DXGI_FORMAT_B8G8R8A8_UNORM;
-        td.SampleDesc     = {1, 0};
-        td.Usage          = D3D11_USAGE_STAGING;
-        td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        hr = device->CreateTexture2D(&td, nullptr, &staging[0]);
-        if (FAILED(hr)) { g_last_dx_error = hr; return hr; }
-        hr = device->CreateTexture2D(&td, nullptr, &staging[1]);
-        if (FAILED(hr)) { g_last_dx_error = hr; return hr; }
 
         reset_tracking();
         /* A fresh duplication invalidates the GPU objects (desktop size may
@@ -827,6 +851,7 @@ static int dx_map(DxCapCtx *c, ID3D11Texture2D *tex, bool wait, int timeout_ms,
 
 // CPU path: hand staging[slot] to the caller's BGRA buffer.
 static int cpu_deliver(DxCapCtx *c, int slot, uint8_t *out, bool wait, int timeout_ms) {
+    if (!c->staging[slot]) return HR_DX_TIMEOUT;
     D3D11_MAPPED_SUBRESOURCE mapped{};
     int mr = dx_map(c, c->staging[slot].Get(), wait, timeout_ms, mapped);
     if (mr != HR_DX_OK) return mr;
@@ -919,7 +944,8 @@ static int cpu_idle(DxCapCtx *c, uint8_t *out, int timeout_ms) {
     }
     // Nothing pending, but the caller's buffer may still be out of date (frames were consumed
     // by the GPU/NV12 path meanwhile).
-    if (!c->out_carry.empty() && c->gpu_enabled && c->desk_valid && c->staging[0]) {
+    if (!c->out_carry.empty() && c->gpu_enabled && c->desk_valid) {
+        if (!c->ensure_staging()) return HR_DX_ERROR;
         const int w = c->write_idx;
         DxBox all; all.set_full(c->width, c->height);
         c->context->CopyResource(c->staging[w].Get(), c->desk_tex.Get());
@@ -933,6 +959,7 @@ static int cpu_idle(DxCapCtx *c, uint8_t *out, int timeout_ms) {
 /* A real new desktop image `tex` (changed region B) for the CPU path. */
 static int cpu_new_frame(DxCapCtx *c, ID3D11Texture2D *tex, const DxBox &B,
                           uint8_t *out, int timeout_ms) {
+    if (!c->ensure_staging()) { dx_release(c); return HR_DX_ERROR; }
     /* Bring the ring's write slot up to date: it lags the desktop by every
      * change since it was last written, so copy exactly that region. */
     c->stale[0].add(B);
@@ -1083,11 +1110,14 @@ HR_EXPORT int hr_dx_gpu_enable(void *handle, int out_w, int out_h, const uint8_t
 #endif
 }
 
+// True once the GPU path is configured; the first frame may still arrive through
+// hr_dx_capture_nv12() (which seeds desk_tex from the acquired frame), so an
+// unseeded desktop copy must not force a one-off CPU readback.
 HR_EXPORT int hr_dx_gpu_ready(void *handle) {
 #ifdef _WIN32
     if (!handle) return 0;
     auto *ctx = static_cast<DxCapCtx *>(handle);
-    return (ctx->gpu_enabled && ctx->vp_ready && ctx->desk_valid) ? 1 : 0;
+    return (ctx->gpu_enabled && ctx->vp_ready) ? 1 : 0;
 #else
     (void)handle;
     return 0;
@@ -1181,6 +1211,7 @@ static int nv_deliver(DxCapCtx *c, int slot, uint8_t *out, bool wait, int timeou
     int r = nv_read_stage(c, c->nv_stage[slot].Get(), out, wait, timeout_ms, false);
     if (r != HR_DX_OK) return r;
     c->nv_out_valid = true;
+    c->nv_last_new_tick = GetTickCount64();
     ++c->st_gpu_frames;
     return HR_DX_OK;
 }
@@ -1197,38 +1228,42 @@ static int nv_idle(DxCapCtx *c, const RECT &rect, uint8_t *out, int timeout_ms) 
         /* The desktop is static but the picture we owe the caller changed
          * (its crop rectangle moved, or its NV12 buffer is stale after a
          * stretch on the CPU path): re-render from the persistent copy. */
-        const int w = c->nv_write;
+        const int w = 0;
         if (!c->nv_blit(rect, w)) return HR_DX_ERROR;
         c->nv_last_rect = rect; c->nv_rect_valid = true;
         return nv_deliver(c, w, out, /*wait=*/true, timeout_ms);
     }
+    /* Nothing new for a while: the staging texture is not needed while the desktop is
+     * static (nv_blit()/ensure_nv_stage() recreate it on the next real update). */
+    if (c->nv_stage[0] && GetTickCount64() - c->nv_last_new_tick > 5000)
+        c->nv_stage[0].Reset();
     return HR_DX_TIMEOUT;
 }
 
 static int nv_new_frame(DxCapCtx *c, const RECT &rect, uint8_t *out, int timeout_ms) {
-    const int w = c->nv_write;
-    if (!c->nv_blit(rect, w)) return HR_DX_ERROR;
+    /* One staging texture: convert + read back synchronously instead of keeping a second
+     * 3.1 MB staging texture alive for a one-frame pending ring. */
+    if (!c->nv_blit(rect, 0)) return HR_DX_ERROR;
     c->nv_last_rect = rect; c->nv_rect_valid = true;
+    c->nv_have_pending = false;
+    c->nv_pending = -1;
+    return nv_deliver(c, 0, out, /*wait=*/true, timeout_ms);
+}
 
-    const int  read_idx    = c->nv_pending;
-    const bool have_output = c->nv_have_pending;
-    c->nv_pending      = w;
-    c->nv_have_pending = true;
-    c->nv_write       ^= 1;
-
-    if (!have_output) {
-        if (c->nv_out_valid) return HR_DX_TIMEOUT;   /* delivered next call */
-        int r = nv_deliver(c, w, out, /*wait=*/true, timeout_ms);
-        if (r == HR_DX_OK) c->nv_have_pending = false;
-        return r;
-    }
-    return nv_deliver(c, read_idx, out, /*wait=*/false, timeout_ms);
+/* Force the next hr_dx_capture_nv12() call with a buffer to re-render the picture from desk_tex. */
+HR_EXPORT void hr_dx_nv12_invalidate(void *handle) {
+#ifdef _WIN32
+    if (!handle) return;
+    static_cast<DxCapCtx *>(handle)->nv_out_valid = false;
+#endif
 }
 
 HR_EXPORT int hr_dx_capture_nv12(void *handle, uint8_t *out_nv12, int timeout_ms,
                                   int src_l, int src_t, int src_r, int src_b) {
 #ifdef _WIN32
-    if (!handle || !out_nv12) return HR_DX_ERROR;
+    /* out_nv12 == nullptr is a probe: consume a new desktop image into desk_tex and return
+     * HR_DX_NEED_OUT if a picture has to be read back (then call again with a buffer). */
+    if (!handle) return HR_DX_ERROR;
     auto *ctx = static_cast<DxCapCtx *>(handle);
     if (!ctx->duplication) return HR_DX_LOST;
     /* Refuse BEFORE acquiring so a frame is never taken and then thrown away. */
@@ -1241,7 +1276,18 @@ HR_EXPORT int hr_dx_capture_nv12(void *handle, uint8_t *out_nv12, int timeout_ms
     DxBox box;
     switch (dx_acquire(ctx, timeout_ms, tex, box)) {
         case DxAcq::Timeout:
-        case DxAcq::Idle:  return nv_idle(ctx, rect, out_nv12, timeout_ms);
+        case DxAcq::Idle:
+            if (!out_nv12) {
+                if (ctx->nv_have_pending) return HR_DX_NEED_OUT;
+                const bool rect_changed = !ctx->nv_rect_valid ||
+                    memcmp(&rect, &ctx->nv_last_rect, sizeof(RECT)) != 0;
+                if ((rect_changed || !ctx->nv_out_valid || ctx->ov_dirty) && ctx->desk_valid)
+                    return HR_DX_NEED_OUT;
+                if (ctx->nv_stage[0] && GetTickCount64() - ctx->nv_last_new_tick > 5000)
+                    ctx->nv_stage[0].Reset();
+                return HR_DX_TIMEOUT;
+            }
+            return nv_idle(ctx, rect, out_nv12, timeout_ms);
         case DxAcq::Lost:  return HR_DX_LOST;
         case DxAcq::Error: return HR_DX_ERROR;
         case DxAcq::New:   break;
@@ -1257,6 +1303,10 @@ HR_EXPORT int hr_dx_capture_nv12(void *handle, uint8_t *out_nv12, int timeout_ms
     ctx->have_pending = false;
     ctx->out_carry.set_full(ctx->width, ctx->height);
 
+    if (!out_nv12) {
+        ctx->nv_out_valid = false;   /* caller has no copy of this picture yet */
+        return HR_DX_NEED_OUT;
+    }
     return nv_new_frame(ctx, rect, out_nv12, timeout_ms);
 #else
     (void)handle; (void)out_nv12; (void)timeout_ms;
@@ -1369,7 +1419,8 @@ HR_EXPORT int hr_dx_nv12_preview(void *handle, uint8_t *out_nv12, int queue_new)
 #ifdef _WIN32
     if (!handle || !out_nv12) return 0;
     auto *ctx = static_cast<DxCapCtx *>(handle);
-    if (!ctx->gpu_enabled || !ctx->vp_ready || !ctx->nv_stage[0] || !ctx->nv_stage[1]) return 0;
+    if (!ctx->gpu_enabled || !ctx->vp_ready) return 0;
+    if (!ctx->ensure_nv_stage(0) || !ctx->ensure_nv_stage(1)) return 0;
     int got = 0;
     if (ctx->pv_have_pending && ctx->pv_pending >= 0) {
         if (nv_read_stage(ctx, ctx->nv_stage[ctx->pv_pending].Get(), out_nv12, false, 0, /*single_try=*/true) == HR_DX_OK) {

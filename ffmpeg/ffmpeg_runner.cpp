@@ -512,10 +512,10 @@ static std::wstring _build_cmdline(const FfmpegCtx *ctx) {
            core/nut_mux.h). A frame is only sent when the picture changed; the `fps` filter below repeats
            the previous one across the gaps, so the OUTPUT is still constant frame rate and everything
            downstream (audio mux, retime check, Instant Replay segments) is unchanged. */
-        ss << L" -probesize 32 -analyzeduration 1 -f nut -i pipe:0";
+        ss << L" -threads 1 -filter_threads 1 -probesize 32 -analyzeduration 1 -f nut -i pipe:0";
     } else if (ctx->pipe_input) {
         // Pipe mode: read raw BGRA from stdin
-        ss << L" -probesize 32 -analyzeduration 1 -f rawvideo"
+        ss << L" -threads 1 -filter_threads 1 -probesize 32 -analyzeduration 1 -f rawvideo"
            << L" -pixel_format " << raw_pixfmt
            << L" -video_size " << ctx->width << L"x" << ctx->height
            << L" -framerate " << ctx->fps
