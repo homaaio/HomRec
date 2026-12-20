@@ -215,6 +215,11 @@ HomRecMainFrame::HomRecMainFrame()
 
     CheckHomUpdatesAsync();
 
+    HrUpdate::CheckForUpdateAsync([](HrUpdate::UpdateInfo info) {
+        if (!info.checked_ok || !info.available) return;
+        if (HomRecMainFrame *frame = g_frame.load()) frame->CallAfter([frame]() { frame->update_available_ = true; });
+    });
+
     plugins_ = std::make_unique<LuaPluginEngine>("plugins");
     plugins_->SetContext(rec_.get(), &theme_);
     plugins_->LoadAll();
@@ -618,7 +623,7 @@ void HomRecMainFrame::BuildBottomBar(wxWindow *parent, wxSizer *parentSizer) {
     update_btn_lbl_->SetFont(wxFont(wxFontInfo(9).FaceName("Segoe UI").Bold()));
     update_btn_lbl_->SetCursor(wxCursor(wxCURSOR_HAND));
     update_btn_lbl_->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &) { OnCheckForUpdates(); });
-    update_btn_lbl_->Show(state_.show_update_button);
+    update_btn_lbl_->Hide();   // shown once the startup update check finds a newer version
     sizer->Add(update_btn_lbl_, 0, wxALIGN_CENTRE_VERTICAL | wxRIGHT, 10);
 
     made_by_lbl_ = new wxStaticText(bottom_bar_, wxID_ANY, wxString::FromUTF8(lang_.Get("made_by")));
@@ -1685,8 +1690,9 @@ static bool IsExeRunning(const std::string &exe_utf8) {
 void HomRecMainFrame::OnStatsTimer(wxTimerEvent &) {
     if (rec_) rec_->PollStats();
     if (dock_ready_) StripControlsFloatCloseBox(aui_);
-    if (update_btn_lbl_ && update_btn_lbl_->IsShown() != state_.show_update_button) {
-        update_btn_lbl_->Show(state_.show_update_button);
+    const bool show_update = update_available_ && state_.show_update_button;
+    if (update_btn_lbl_ && update_btn_lbl_->IsShown() != show_update) {
+        update_btn_lbl_->Show(show_update);
         if (bottom_bar_) bottom_bar_->Layout();
     }
     if (tray_icon_ && tray_icon_rec_ != state_.recording) {
