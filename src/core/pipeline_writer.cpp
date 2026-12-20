@@ -340,11 +340,12 @@ void Pipeline::writer_loop() {
 // OPT: устранён bgra_to_rgb_inplace() и буфер rgb_pv
 void Pipeline::update_preview() {
     std::lock_guard<std::mutex> lock(pv_mtx);   // also guards pv_w/pv_h (hr_pl_set_preview_size)
+    if (!frame_nv12 && !frame_ptr && bgra_buf.empty()) return;
     int tw = pv_w, th = pv_h;
     if (eff_w > 0 && eff_h > 0) {
         float ar = (float)eff_w / (float)eff_h;
         if (tw > (int)(th * ar)) tw = (int)(th * ar);
-        else                      th = (int)(tw / ar);
+        else                     th = (int)(tw / ar);
     }
     tw = std::max(tw & ~1, 2);
     th = std::max(th & ~1, 2);

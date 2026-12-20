@@ -225,6 +225,11 @@ void Pipeline::capture_loop() {
     // Where the previous tick spent its time (benchmark logs: a 6 s hitch of which the DXGI reset was only 2.5 s):
     // everything before the capture call (GPU path size/enable checks), the DXGI reset, and - by subtraction - the rest.
     double last_prep_ms = 0.0, last_reset_ms = 0.0;
+    // Idle release: drop recycled CPU frame buffers after 5 s without a new picture
+    // (static desktop). take_free_buf()/enqueue_* reallocate them on demand.
+    hitch_clock::time_point last_new_picture = hitch_clock::now();
+    bool idle_bufs_released = false;
+    bool gpu_buf_released = false;   // nv12_buf freed idle; re-created/redrawn from desk_tex on demand
 
     // Preview tick (Preview FPS setting). A lambda so the GPU zero-copy branch can run it BEFORE it
     // hands nv12_buf over to the writer - the thumbnail reads that buffer.
@@ -312,6 +317,7 @@ void Pipeline::capture_loop() {
                 ts_next_slot = 0;         // a new recording starts a new timeline
                 ts_have_frame = false;
                 ts_end_slot.store(0, std::memory_order_release);
+                gpu_buf_released = false;
                 gpu_fail_count = 0;       // a new recording gets a fresh GPU-path retry budget
                 if (gpu_fail_transient) { gpu_failed = false; gpu_fail_transient = false; }
                 if (!is_recording_now) frame_ns_idle = compute_frame_ns_idle();
@@ -507,13 +513,15 @@ void Pipeline::capture_loop() {
                     }
                 }
                 if (!size_changed) logged_gpu_scale_ = false;
-                if (!hr_dx_gpu_enable(dx_ctx, gpu_enc_w, gpu_enc_h, bgra_buf.data())) {
+                if (!hr_dx_gpu_enable(dx_ctx, gpu_enc_w, gpu_enc_h,
+                                      bgra_buf.empty() ? nullptr : bgra_buf.data())) {
                     gpu_failed = true;
                     hr::log::warn("GPU colour conversion unavailable on this adapter (D3D11 video "
                                 "processor cannot do BGRA->NV12) -- using the CPU converter.");
                 } else if (hr_dx_gpu_ready(dx_ctx)) {
                     const size_t nv_need = (size_t)gpu_enc_w * gpu_enc_h * 3 / 2;
-                    if (nv12_buf.size() != nv_need) { nv12_buf.assign(nv_need, 0); nv12_valid = false; nv12_clean = false; }
+                    if (nv12_buf.size() != nv_need && !gpu_buf_released)
+                        { nv12_buf.assign(nv_need, 0); nv12_valid = false; nv12_clean = false; }
                     gpu_tick = true;
                 }
             } else {
@@ -597,6 +605,16 @@ void Pipeline::capture_loop() {
         // Overlays that still have to be drawn by the CPU on this tick's picture.
         const bool ov_cpu_tick = overlays_active && !gpu_ov_tick;
 
+        // The idle release dropped nv12_buf; overlays or preview appeared meanwhile, so bring the
+        // clean GPU picture back from desk_tex (the redrawn frame then feeds overlay/preview as usual).
+        if (gpu_tick && gpu_buf_released && nv12_buf.empty() &&
+            (overlays_active || preview_needed.load(std::memory_order_relaxed))) {
+            nv12_buf.assign((size_t)gpu_enc_w * gpu_enc_h * 3 / 2, 0);
+            gpu_buf_released = false;
+            nv12_clean = false;
+            hr_dx_nv12_invalidate(dx_ctx);
+        }
+
         // In-process encoder with GPU textures: only while nothing has to be drawn on the picture by the CPU
         // (pointer / overlays), otherwise the picture is read back as before.
         tex_tick = gpu_tick && !wgc_mode && mf_sink.load(std::memory_order_acquire) != nullptr &&
@@ -612,7 +630,17 @@ void Pipeline::capture_loop() {
                 ret = hr_dx_capture_nv12_tex(dx_ctx, timeout_ms, gpu_sl, gpu_st, gpu_sr, gpu_sb, &tex_new);
                 if (tex_new) tex_hold = TexRef(tex_new);
             } else {
-                ret = hr_dx_capture_nv12(dx_ctx, nv12_buf.data(), timeout_ms, gpu_sl, gpu_st, gpu_sr, gpu_sb);
+                ret = hr_dx_capture_nv12(dx_ctx, nv12_buf.empty() ? nullptr : nv12_buf.data(),
+                                         timeout_ms, gpu_sl, gpu_st, gpu_sr, gpu_sb);
+                if (ret == HR_DX_NEED_OUT) {
+                    // Probe found a new picture / redraw need: allocate the read-back buffer and
+                    // fetch the picture (from desk_tex) now.
+                    nv12_buf.assign((size_t)gpu_enc_w * gpu_enc_h * 3 / 2, 0);
+                    gpu_buf_released = false;
+                    ret = hr_dx_capture_nv12(dx_ctx, nv12_buf.data(), timeout_ms,
+                                             gpu_sl, gpu_st, gpu_sr, gpu_sb);
+                    if (ret != HR_DX_OK) nv12_valid = false;
+                }
             }
             if (ret == HR_DX_ERROR) {
                 // Not fatal for the pipeline: stop using the GPU path and let
@@ -626,6 +654,8 @@ void Pipeline::capture_loop() {
                 continue;
             }
         } else {
+            const size_t bgra_need = (size_t)src_w * src_h * 4;
+            if (bgra_buf.size() != bgra_need) bgra_buf.resize(bgra_need);
             ret = g_libs.dx_capture(dx_ctx, bgra_buf.data(), timeout_ms);
         }
 #else
@@ -683,6 +713,24 @@ void Pipeline::capture_loop() {
             break;
         } else {
             logged_lost_ = false;
+            last_new_picture = hitch_clock::now();
+            idle_bufs_released = false;
+        }
+        if (!idle_bufs_released &&
+            hitch_clock::now() - last_new_picture >= std::chrono::seconds(5)) {
+            std::lock_guard<std::mutex> lock(free_bufs_mtx);
+            while (!free_bufs.empty()) free_bufs.pop();
+            idle_bufs_released = true;
+        }
+        if (gpu_tick && !tex_tick && !gpu_buf_released && !overlays_active &&
+            !preview_needed.load(std::memory_order_relaxed) &&
+            nv12_buf.size() == (size_t)gpu_enc_w * gpu_enc_h * 3 / 2 &&
+            hitch_clock::now() - last_new_picture >= std::chrono::seconds(5)) {
+            // The GPU path can redraw the last picture from desk_tex when needed (probe/retry or
+            // hr_dx_nv12_invalidate), so the persistent CPU read-back buffer is released while idle.
+            std::vector<uint8_t>().swap(nv12_buf);
+            gpu_buf_released = true;
+            nv12_clean = false;
         }
 
         // ====== WINDOW CROP (optional) ======
@@ -721,14 +769,38 @@ void Pipeline::capture_loop() {
             // Nothing changed on screen AND the pointer looks the same as in the
             // picture already queued -> just hold that picture one slot longer.
             const bool tsm = ts_on();
+            const bool cur_same = cur_now == gpu_emit_sig;
+            const bool cur_same_shape = cur_now.vis == gpu_emit_sig.vis &&
+                cur_now.x == gpu_emit_sig.x && cur_now.y == gpu_emit_sig.y &&
+                cur_now.handle == gpu_emit_sig.handle;
             bool merged = false;
             if (tex_tick) {
                 merged = !tex_hold.p;             // no new picture: the encoder repeats the previous one
             } else if (ret != HR_DX_OK && gpu_emit_valid && !ov_cpu_tick &&
-                (!cur_on || cur_now == gpu_emit_sig))
+                (!cur_on || cur_same))
                 merged = tsm ? ts_have_frame : try_merge_last(extra_slots);
-            else if (ret != HR_DX_OK && !nv12_clean && tsm && ts_have_frame)
+            else if (ret != HR_DX_OK && nv12_buf.empty() && gpu_emit_valid && !ov_cpu_tick &&
+                cur_on && cur_same_shape)
+                // Idle-released read-back buffer: only the 100 ms cursor refresh bucket ticked,
+                // the pointer itself did not move -> no picture needed (keeps the buffer freed).
+                merged = tsm ? ts_have_frame : try_merge_last(extra_slots);
+            else if (ret != HR_DX_OK && !nv12_clean && !nv12_buf.empty() && tsm && ts_have_frame)
                 merged = true;    // the clean picture went to the writer (see hand_over): keep showing it
+            if (!merged && ret != HR_DX_OK && nv12_buf.empty()) {
+                // Idle release dropped the read-back buffer and this tick needs a picture (pointer
+                // moved / overlay or preview appeared): redraw it from desk_tex and continue below.
+                nv12_buf.assign(needed, 0);
+                gpu_buf_released = false;
+                hr_dx_nv12_invalidate(dx_ctx);
+                const int rr = hr_dx_capture_nv12(dx_ctx, nv12_buf.data(), timeout_ms,
+                                                  gpu_sl, gpu_st, gpu_sr, gpu_sb);
+                if (rr != HR_DX_OK) continue;
+                ret = HR_DX_OK;
+                nv12_valid = true;
+                nv12_clean = true;
+                last_new_picture = hitch_clock::now();
+                idle_bufs_released = false;
+            }
             const int64_t pts = tsm ? ts_take_slot(extra_slots) : -1;
             if (tex_tick && !merged) {
                 // Hand the GPU texture itself to the writer thread (ownership moves into the queue).

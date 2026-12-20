@@ -266,9 +266,8 @@ HR_EXPORT int hr_pl_start(void* handle) {
                     std::to_string(pl->src_w) + "x" + std::to_string(pl->src_h));
     }
 
-    pl->bgra_buf.resize((size_t)pl->src_w * pl->src_h * 4);
-    // YUV conversion buffers are now lazily sized from the free-list pool
-    // the first time a frame is converted (see capture_loop()).
+    // bgra_buf is allocated lazily: the GPU NV12 path never reads it, so a
+    // pure GPU-path recording must not pay for a full-desktop BGRA buffer.
     if (g_libs.dx_set_output_size) g_libs.dx_set_output_size(pl->dx_ctx, pl->src_w, pl->src_h);
 
     // Pre-allocate preview buffer
