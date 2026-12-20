@@ -1,5 +1,11 @@
 welcome to changelog :D
 
+[Version 3.1.7] - 2026-12-30
+
+### Added
+
+- **Update button:** label in the bottom bar that runs the same flow as Help > Check for Updates. New setting `show_update_button` (default true, alias update_button).
+
 [Version 3.1.6] - 2026-12-20
 
 ### Added
