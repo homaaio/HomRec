@@ -270,6 +270,7 @@ struct AppState {
     bool show_audio_panel    = true;
     bool show_overlays_panel = true;
     bool show_scenes_panel   = true;
+    bool show_update_button  = true;
     bool disable_preview     = false; // skip capturing/rendering the live preview, for lower-end machines
     bool game_mode           = true;  // suspend the preview (and let the process throttle) while a fullscreen app is in front
     bool hint_no_overlay     = true;  // show the "don't see your overlay?" hint under the disabled-preview ':)' -

@@ -614,6 +614,13 @@ void HomRecMainFrame::BuildBottomBar(wxWindow *parent, wxSizer *parentSizer) {
     plugin_updates_lbl_->Bind(wxEVT_LEFT_DOWN, &HomRecMainFrame::OnPluginUpdatesClick, this);
     sizer->Add(plugin_updates_lbl_, 0, wxALIGN_CENTRE_VERTICAL | wxRIGHT, 10);
 
+    update_btn_lbl_ = new wxStaticText(bottom_bar_, wxID_ANY, "Update");
+    update_btn_lbl_->SetFont(wxFont(wxFontInfo(9).FaceName("Segoe UI").Bold()));
+    update_btn_lbl_->SetCursor(wxCursor(wxCURSOR_HAND));
+    update_btn_lbl_->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &) { OnCheckForUpdates(); });
+    update_btn_lbl_->Show(state_.show_update_button);
+    sizer->Add(update_btn_lbl_, 0, wxALIGN_CENTRE_VERTICAL | wxRIGHT, 10);
+
     made_by_lbl_ = new wxStaticText(bottom_bar_, wxID_ANY, wxString::FromUTF8(lang_.Get("made_by")));
     made_by_lbl_->SetFont(wxFont(wxFontInfo(9).FaceName("Segoe UI").Bold()));
     sizer->Add(made_by_lbl_, 0, wxALIGN_CENTRE_VERTICAL | wxRIGHT, 10);
@@ -651,6 +658,7 @@ void HomRecMainFrame::ApplyThemeColours() {
     if (preview_fps_lbl_) { preview_fps_lbl_->SetForegroundColour(textSecondary); preview_fps_lbl_->SetBackgroundColour(surfaceLight); }
     if (file_lbl_) { file_lbl_->SetForegroundColour(text); file_lbl_->SetBackgroundColour(surface); }
     if (codec_help_lbl_) { codec_help_lbl_->SetForegroundColour(accent); codec_help_lbl_->SetBackgroundColour(surface); }
+    if (update_btn_lbl_) { update_btn_lbl_->SetForegroundColour(accent); update_btn_lbl_->SetBackgroundColour(surface); }
     if (made_by_lbl_) { made_by_lbl_->SetForegroundColour(textSecondary); made_by_lbl_->SetBackgroundColour(surface); }
     if (version_bar_lbl_) { version_bar_lbl_->SetForegroundColour(textSecondary); version_bar_lbl_->SetBackgroundColour(surface); }
 
@@ -1677,6 +1685,10 @@ static bool IsExeRunning(const std::string &exe_utf8) {
 void HomRecMainFrame::OnStatsTimer(wxTimerEvent &) {
     if (rec_) rec_->PollStats();
     if (dock_ready_) StripControlsFloatCloseBox(aui_);
+    if (update_btn_lbl_ && update_btn_lbl_->IsShown() != state_.show_update_button) {
+        update_btn_lbl_->Show(state_.show_update_button);
+        if (bottom_bar_) bottom_bar_->Layout();
+    }
     if (tray_icon_ && tray_icon_rec_ != state_.recording) {
         tray_icon_rec_ = state_.recording;
         tray_icon_->SetIcon(wxIcon(tray_icon_rec_ ? "#3" : "#2", wxBITMAP_TYPE_ICO_RESOURCE), "HomRec");

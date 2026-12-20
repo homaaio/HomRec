@@ -391,6 +391,7 @@ private:
     // CheckHomUpdatesAsync()'s background `hom list --upgradable` finds something.
     wxStaticText *plugin_updates_lbl_ = nullptr;
     wxString plugin_updates_summary_;
+    wxStaticText *update_btn_lbl_ = nullptr;   // bottom-bar "Update"; shown while state_.show_update_button
     wxStaticText *version_bar_lbl_ = nullptr;
 
     wxTimer preview_timer_;
