@@ -216,6 +216,8 @@ HomRecMainFrame::HomRecMainFrame()
     CheckHomUpdatesAsync();
 
     HrUpdate::CheckForUpdateAsync([](HrUpdate::UpdateInfo info) {
+        hr::log::info(std::string("update check: ok=") + (info.checked_ok ? "1" : "0") + " latest=" + info.latest_version +
+                      " current=" HR_APP_VERSION " available=" + (info.available ? "1" : "0"));
         if (!info.checked_ok || !info.available) return;
         if (HomRecMainFrame *frame = g_frame.load()) frame->CallAfter([frame]() { frame->update_available_ = true; });
     });
