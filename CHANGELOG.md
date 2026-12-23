@@ -2,6 +2,15 @@ welcome to changelog :D
 
 [Version 3.1.7] - 2026-12-30
 
+### Fixed
+- **Paused ddagrab recordings were not joined:** `hr_concat_segments()` returns 1 on success, but
+  `JoinDdagrabSegments()` treated a non-zero result as failure, deleted the joined file and kept only the first piece
+  as the output (the others stayed next to it as `.partN` files).
+- **Fixed time limits on whole-file jobs:** MP3 export (120 s), `.mp4` copy (10 min) and audio decode (5 min) now add
+  500 ms per MB of input, up to 6 h. Joining pieces is limited to 30 min instead of 3 min.
+- **Writer thread start/stop race:** the thread no longer sets its "running" flag again after it starts.
+- **Conversion worker pool:** a first job smaller than 640x480 no longer leaves the pool single-threaded afterwards.
+
 ### Added
 
 - **Update button:** label in the bottom bar that runs the same flow as Help > Check for Updates. New setting `show_update_button` (default true, alias update_button).
