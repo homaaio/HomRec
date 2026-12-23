@@ -100,6 +100,18 @@ static bool fexists(const std::wstring& p)
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+// Jobs that read a whole recording: base_ms plus 500 ms per MB of input (2 MB/s), 6 h at most.
+static DWORD timeout_for_input(const wchar_t* path, DWORD base_ms)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &fa)) return base_ms;
+    const unsigned long long mb =
+        (((unsigned long long)fa.nFileSizeHigh << 32) | fa.nFileSizeLow) >> 20;
+    const unsigned long long ms = base_ms + mb * 500ULL;
+    const unsigned long long cap = 6ULL * 3600ULL * 1000ULL;
+    return (DWORD)(ms < cap ? ms : cap);
+}
+
 static bool probe_ff(const std::wstring& path, wchar_t* out, int len)
 {
     if (!fexists(path)) return false;
@@ -620,7 +632,7 @@ HR_EXPORT int hr_export_mp3(const wchar_t* ffpath, const wchar_t* wav_path, cons
         L" \"" + std::wstring(mp3_path) + L"\"";
 
     RunResult rr;
-    run_cmd_ex(cmd, 120000, &rr);
+    run_cmd_ex(cmd, timeout_for_input(wav_path, 120000), &rr);
     if (!rr.ok()) { DeleteFileW(mp3_path); return 0; } // never leave a half-written .mp3 behind
     return fexists(mp3_path) ? 1 : 0;
 }
@@ -645,7 +657,7 @@ HR_EXPORT int hr_remux_copy(const wchar_t* ffpath, const wchar_t* in_path, const
         L" \"" + tmp + L"\"";
 
     RunResult rr;
-    run_cmd_ex(cmd, 10 * 60 * 1000, &rr);
+    run_cmd_ex(cmd, timeout_for_input(in_path, 10 * 60 * 1000), &rr);
     if (!rr.ok() || !fexists(tmp)) { DeleteFileW(tmp.c_str()); return 0; }
     if (!MoveFileExW(tmp.c_str(), out_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
         DeleteFileW(tmp.c_str());
@@ -664,7 +676,7 @@ HR_EXPORT int hr_decode_audio_to_wav(const wchar_t* ffpath, const wchar_t* in_pa
         L" -vn -ac 2 -ar 44100 -c:a pcm_s16le -y"
         L" \"" + std::wstring(wav_path) + L"\"";
     RunResult rr;
-    run_cmd_ex(cmd, 5 * 60 * 1000, &rr);
+    run_cmd_ex(cmd, timeout_for_input(in_path, 5 * 60 * 1000), &rr);
     if (!rr.ok()) { DeleteFileW(wav_path); return 0; }
     return fexists(wav_path) ? 1 : 0;
 }
@@ -680,7 +692,7 @@ HR_EXPORT int hr_concat_segments(const wchar_t* ffpath, const wchar_t* list_path
         L" \"" + std::wstring(out_path) + L"\"";
 
     RunResult rr;
-    run_cmd_ex(cmd, 180000, &rr);
+    run_cmd_ex(cmd, 30 * 60 * 1000, &rr);
     if (!rr.ok()) { DeleteFileW(out_path); return 0; } // never present a truncated clip as a saved replay
     return fexists(out_path) ? 1 : 0;
 }
