@@ -67,7 +67,6 @@ void Pipeline::writer_loop() {
 #endif
 #endif
 
-    writer_running.store(true, std::memory_order_relaxed);
     bool logged_write_fail = false;   // edge-trigger for the write-failure diagnostic below
 #ifdef _WIN32
     // The in-process encoder (Media Foundation) is called from this thread.

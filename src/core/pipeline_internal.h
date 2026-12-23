@@ -262,12 +262,12 @@ public:
 
 private:
     void EnsureStarted(long long total_pixels) {
-        if (started_) return;
-        started_ = true;
         static constexpr long long kMinPixelsForThreads = 640LL * 480LL;
+        if (started_ || total_pixels < kMinPixelsForThreads) return;
+        started_ = true;
         unsigned hw = std::thread::hardware_concurrency();
         int n_bands = 1;
-        if (total_pixels >= kMinPixelsForThreads && hw > 1) {
+        if (hw > 1) {
             static constexpr unsigned kReservedCores = 2;
             unsigned usable = (hw > kReservedCores) ? (hw - kReservedCores) : 1;
             n_bands = (int)std::min<unsigned>(usable, 4);
