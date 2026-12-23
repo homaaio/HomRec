@@ -564,7 +564,7 @@ bool RecordingController::JoinDdagrabSegments() {
     }
     hr::log::info("Recording: joining " + std::to_string(ddagrab_extra_segs_.size() + 1) + " ddagrab pieces (stream copy)...");
     const int rc = hr_concat_segments(ffmpeg_path_.c_str(), list_path.c_str(), joined_path.c_str());
-    if (rc != 0 || !hr_path_exists(NarrowFromWide(joined_path).c_str()) ||
+    if (rc == 0 || !hr_path_exists(NarrowFromWide(joined_path).c_str()) ||
         hr_file_size_mb(NarrowFromWide(joined_path).c_str()) <= 0.0f) {
         hr::log::error("Recording: joining the pieces failed - the first piece stays as the output and the other pieces "
                      "(<name>.partN.<ext>) are kept next to it.");
