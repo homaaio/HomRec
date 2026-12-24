@@ -454,12 +454,11 @@ private:
     bool auto_paused_by_silence_ = false;
 
     // "Record only when something happens" (AppState::auto_pause_on_idle; the decision logic is in
-    // core/idle_detect.h, the screen-change counter is hr_dx_activity_* in dxgi_capture.cpp). The probe exists
-    // only while the option is on AND a recording is running: idle_probe_ is null in every other case, and then
-    // PollIdle() costs a single bool test per PollStats tick.
+    // core/idle_detect.h, the screen-change counter is in the DXGI capture: hr_pl_activity_*). The counter is on only
+    // while the option is on AND a recording runs; otherwise idle_probe_ is false and PollIdle() is one bool test.
     void PollIdle();
     void StopIdleProbe(bool resume_if_paused);
-    void *idle_probe_ = nullptr;
+    bool idle_probe_ = false;            // we switched the pipeline's activity counter on
     HrIdle::Detector idle_det_;
     bool auto_paused_by_idle_ = false;   // the current pause was made by PollIdle() (a manual pause is never undone by it)
     bool idle_start_tried_ = false;      // the probe was already attempted for this recording (no retry storm)

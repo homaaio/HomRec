@@ -160,13 +160,12 @@ extern "C" {
     // dxgi_capture.cpp: GPU scheduling class of a process (nullptr = HomRec itself), 0 idle / 1 below normal / 2 normal
     int  hr_gpu_sched_set_process(void *hProcess, int level);
     long hr_gpu_sched_last_status();   // NTSTATUS of the last hr_gpu_sched_set_process() call
-    // dxgi_capture.cpp: screen activity probe for AppState::auto_pause_on_idle (own thread + own duplication;
-    // started only while that option is on). read() = 1 while the probe can tell, 0 = unknown (treat as active).
-    void *hr_dx_activity_start(int adapter_idx, int output_idx);
-    void  hr_dx_activity_set_rect(void *h, int x, int y, int w, int h2);
-    int   hr_dx_activity_read(void *h, unsigned long long *changed_px, unsigned long long *area_px);
-    int   hr_dx_activity_diag(void *h, char *buf, int buf_len);   // which adapter/output, or which call failed (HRESULT)
-    void  hr_dx_activity_stop(void *h);
+    // pipeline.cpp: screen-activity counter for auto_pause_on_idle. read() = 1 while the signal is valid, 0 = unknown
+    // (treat as active). frames / nometa_frames: diagnostics (counted frames, those without change rectangles).
+    void  hr_pl_activity_enable(void *pl, int on);
+    void  hr_pl_activity_set_rect(void *pl, int x, int y, int w, int h);
+    int   hr_pl_activity_read(void *pl, unsigned long long *changed_px, unsigned long long *area_px,
+                              unsigned long long *frames, unsigned long long *nometa_frames);
     void hr_ff_set_gpu_capture(void *h, int enable, int output_idx, int off_x, int off_y,
                                 int w, int h2, int draw_mouse);
     int hr_ff_start(void *handle);

@@ -274,6 +274,12 @@ void Pipeline::capture_loop() {
         tex_pv_tick = false;
         if (paused.load(std::memory_order_relaxed)) {
             hitch_last_valid = false;   // a pause is not a stall
+#ifdef _WIN32
+            // auto_pause_on_idle: keep taking and discarding frames, or the screen waking up is never noticed
+            if (activity_watch.load(std::memory_order_relaxed) && !wgc_mode && dx_ctx)
+                hr_dx_activity_drain(dx_ctx, 20);
+            else
+#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             fps_acc_frames = 0; fps_acc_start_ns = 0;   // same stale-clock problem for the measured-fps stat
 #ifdef _WIN32

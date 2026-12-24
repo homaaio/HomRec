@@ -359,6 +359,46 @@ HR_EXPORT void hr_pl_pause(void* handle, int flag) {
 #endif
 }
 
+// auto_pause_on_idle: the screen-change counter lives in the DXGI capture (not available for WGC window capture)
+HR_EXPORT void hr_pl_activity_enable(void* handle, int on) {
+    if (!handle) return;
+#ifdef _WIN32
+    auto *pl = static_cast<Pipeline*>(handle);
+    if (pl->wgc_mode || !pl->dx_ctx) return;
+    hr_dx_activity_enable(pl->dx_ctx, on);
+    pl->activity_watch.store(on != 0, std::memory_order_relaxed);
+#else
+    (void)on;
+#endif
+}
+
+HR_EXPORT void hr_pl_activity_set_rect(void* handle, int x, int y, int w, int h) {
+    if (!handle) return;
+#ifdef _WIN32
+    auto *pl = static_cast<Pipeline*>(handle);
+    if (pl->wgc_mode || !pl->dx_ctx) return;
+    hr_dx_activity_set_rect(pl->dx_ctx, x, y, w, h);
+#else
+    (void)x; (void)y; (void)w; (void)h;
+#endif
+}
+
+HR_EXPORT int hr_pl_activity_read(void* handle, unsigned long long *changed_px, unsigned long long *area_px,
+                                  unsigned long long *frames, unsigned long long *nometa_frames) {
+    if (changed_px)    *changed_px = 0;
+    if (area_px)       *area_px = 0;
+    if (frames)        *frames = 0;
+    if (nometa_frames) *nometa_frames = 0;
+    if (!handle) return 0;
+#ifdef _WIN32
+    auto *pl = static_cast<Pipeline*>(handle);
+    if (pl->wgc_mode || !pl->dx_ctx) return 0;
+    return hr_dx_activity_read(pl->dx_ctx, changed_px, area_px, frames, nometa_frames);
+#else
+    return 0;
+#endif
+}
+
 // "Cursor" setting - see hr_composite_cursor()'s comment for what this
 // actually does. Safe to flip at any time (preview or recording); takes
 // effect on the next captured frame.

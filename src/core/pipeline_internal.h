@@ -94,6 +94,12 @@ extern "C" {
     int   hr_dx_capture_nv12_tex(void *handle, int timeout_ms, int src_l, int src_t, int src_r, int src_b,
                                   void **out_tex);
     int   hr_dx_nv12_preview(void *handle, uint8_t *out_nv12, int queue_new);
+    // auto_pause_on_idle: screen-activity counter
+    void  hr_dx_activity_enable(void *handle, int on);
+    void  hr_dx_activity_set_rect(void *handle, int x, int y, int w, int h);
+    int   hr_dx_activity_read(void *handle, unsigned long long *changed_px, unsigned long long *area_px,
+                               unsigned long long *frames, unsigned long long *nometa_frames);
+    int   hr_dx_activity_drain(void *handle, int timeout_ms);
     // Overlay layers blended on the GPU (dxgi_capture.cpp / gpu_overlay.cpp)
     int   hr_dx_gpu_overlay_set(void *handle, const HrGpuLayer *layers, int count);
     void  hr_bgra_to_yuv420p(const uint8_t *bgra, uint8_t *yuv, int w, int h);
@@ -553,6 +559,8 @@ struct Pipeline {
     std::thread       capture_thread;
     std::atomic<bool> running{false};
     std::atomic<bool> paused{false};
+    // auto_pause_on_idle: while paused, keep taking and discarding frames to notice the screen waking up
+    std::atomic<bool> activity_watch{false};
 
     std::mutex              finish_mtx;
     std::condition_variable finish_cv;

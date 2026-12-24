@@ -57,37 +57,42 @@ Recording: the screen has been still for 5 s (0.003 % of the area changing per s
 Recording: the screen is changing again (4.812 % of the area per second) - auto-resumed.
 ```
 
-While it is not in pause, the log shows once a minute the measured rate:
+While it is not in pause, the log shows once a minute the measured rate, and how many frames were counted:
 
 ```
-Recording: auto-pause on idle - the screen is active: 0.310 % of the area changing per second (limit 0.020 %).
+Recording: auto-pause on idle - the screen is active: 0.310 % of the area changing per second (limit 0.020 %; counted frames: 412, without change rectangles: 0).
 ```
+
+"Without change rectangles" are frames for which Windows said that the picture changed but not where. Each of them
+counts as "the whole area changed", so if that number grows on a still screen, the graphics driver is the reason it
+does not pause - send that log line.
 
 If it pauses too often, lower `idle_threshold_pct`; if it never pauses, raise it above the value the log shows
 for your "still" screen.
 
-When the probe cannot read the screen, the log says so and, in brackets, why?
+The screen signal comes from the frames the capture receives from Windows anyway, so it is independent of the video
+codec and of the encoder. (Versions before 3.1.7 used a second, separate desktop duplication for this. Windows allows
+only one per monitor and process, so on every PC the second one failed with error 0x80070057 and the log said "no
+screen signal"; auto-pause never worked.) While the recording is paused HomRec still receives and discards the
+frames, only to notice when the screen changes again.
+
+When there is no signal, the log says so once a minute:
 
 ```
-Recording: auto-pause on idle - no screen signal from the probe, so it does not pause (adapter 0 output 1: DuplicateOutput failed 0x887A0004; adapter 1 output 0: DuplicateOutput failed 0x887A0022).
+Recording: auto-pause on idle - no screen signal from the capture, so it does not pause (counted frames: 0, without change rectangles: 0).
 ```
 
-and when it works, once per recording, which adapter and output it watches:
+and when it works, once per recording:
 
 ```
-Recording: auto-pause on idle - the screen probe is running (watching adapter 1 output 0 (earlier attempts failed: adapter 0 output 1: DuplicateOutput failed 0x887A0004)).
+Recording: auto-pause on idle - the screen signal comes from the capture (frames it already receives).
 ```
-
-The probe is independent of the video codec and of the encoder. On a PC with two graphics cards (a laptop with an
-Intel iGPU and an NVIDIA GPU) Windows may list a monitor under a card that does not drive it, so the probe tries
-every adapter that lists a monitor at the same desktop position, like the capture does. If you still see "no screen
-signal", send the text in brackets, it names the failing call and its error code.
 
 ## Does it slow the PC?
 
-Only while the option is on **and** a recording is running. Then HomRec holds a second Windows desktop duplication of
-the same monitor and one thread that wakes up to ten times a second. It never copies or reads pixels. The extra cost
-is a small amount of work for Windows' compositor for every screen update, and none while the screen is still. With
+Only while the option is on **and** a recording is running. Then the capture adds up the size of the changed areas
+Windows reports for each frame (a few additions per frame, no pixels are read). While the recording is paused it
+keeps receiving frames, but does not copy, convert or encode them, so a paused recording costs close to nothing. With
 the option off the cost is zero.
 
 To measure it on your PC, run `tools\perf_test.py` once with the option off and once on, with the same scene.

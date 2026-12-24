@@ -182,6 +182,23 @@ struct DxCapCtx {
     std::vector<int> xmap;
     int  xmap_src_w = 0, xmap_dst_w = 0;
 
+    // Screen activity for auto_pause_on_idle, counted from the frames this capture acquires anyway. A second
+    // duplication of the output is not possible (E_INVALIDARG). Capture thread writes, UI thread reads.
+    std::atomic<int>                act_on{0};
+    std::atomic<int>                act_live{0};         // last AcquireNextFrame gave a valid answer
+    std::atomic<unsigned long long> act_tick{0};         // GetTickCount64() of that call
+    std::atomic<unsigned long long> act_changed_px{0};   // running total
+    std::atomic<unsigned long long> act_area_px{0};      // size of the watched area
+    std::atomic<unsigned long long> act_frames{0};       // counted frames (not pointer-only)
+    std::atomic<unsigned long long> act_nometa{0};       // ...of which without change rectangles
+    std::atomic<int>                act_rx{0}, act_ry{0}, act_rw{0}, act_rh{0};   // watched rect, w <= 0: all
+    std::atomic<bool>               act_first{true};     // next image is the whole desktop, not a change
+    int                             act_ox = 0, act_oy = 0;   // output origin on the virtual desktop
+    std::vector<RECT>               act_own;             // HomRec's own windows (capture thread only)
+    ULONGLONG                       act_own_tick = 0;
+    std::vector<uint8_t>            act_meta;
+    bool                            drain_dirty = false; // frames were thrown away while paused
+
     DxCapCtx() : adapter_idx(0), output_idx(0), width(0), height(0), acquired(false) {
         nv_last_rect = RECT{0, 0, 0, 0};
     }
@@ -535,6 +552,14 @@ struct DxCapCtx {
         hr = output.As(&output1);
         if (FAILED(hr)) { g_last_dx_error = hr; return hr; }
 
+        {   // output origin, for the own-window filter of the activity counter
+            DXGI_OUTPUT_DESC od{};
+            if (SUCCEEDED(output->GetDesc(&od))) {
+                act_ox = (int)od.DesktopCoordinates.left;
+                act_oy = (int)od.DesktopCoordinates.top;
+            }
+        }
+
         for (int attempt = 0; attempt < 5; ++attempt) {
             hr = output1->DuplicateOutput(device.Get(), &duplication);
             if (SUCCEEDED(hr)) break;
@@ -557,6 +582,7 @@ struct DxCapCtx {
                    dd.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED);
 
         reset_tracking();
+        act_first.store(true, std::memory_order_relaxed);
         /* A fresh duplication invalidates the GPU objects (desktop size may
          * have changed); rebuild them if the caller had asked for the GPU
          * path. A failure is not fatal - vp_ready simply stays false. */
@@ -758,6 +784,94 @@ HR_EXPORT void hr_dx_set_output_size(void *handle, int w, int h) {
 #endif
 }
 
+// Screen activity: adds up the dirty / move rectangle areas of each acquired frame. Pointer-only updates and
+// redraws inside HomRec's own windows do not count.
+struct CapActOwnWin { DWORD pid; long ox, oy; std::vector<RECT> *out; };
+
+static BOOL CALLBACK cap_act_enum_own(HWND h, LPARAM lp) {
+    auto *c = reinterpret_cast<CapActOwnWin *>(lp);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    RECT r{};
+    if (pid == c->pid && IsWindowVisible(h) && !IsIconic(h) && GetWindowRect(h, &r)) {
+        OffsetRect(&r, (int)-c->ox, (int)-c->oy);      // output-relative, like the DXGI rectangles
+        c->out->push_back(r);
+    }
+    return TRUE;
+}
+
+static bool cap_act_inside_any(const std::vector<RECT> &own, const RECT &d) {
+    for (const RECT &r : own)
+        if (d.left >= r.left && d.top >= r.top && d.right <= r.right && d.bottom <= r.bottom) return true;
+    return false;
+}
+
+static unsigned long long cap_act_clip_area(long l, long t, long r, long b, long cl, long ct, long cr, long cb) {
+    const long L = std::max(l, cl), T = std::max(t, ct), R = std::min(r, cr), B = std::min(b, cb);
+    if (R <= L || B <= T) return 0;
+    return (unsigned long long)(R - L) * (unsigned long long)(B - T);
+}
+
+// Must run while the frame is still acquired (the rectangles die at ReleaseFrame).
+static void dx_activity_account(DxCapCtx *c, const DXGI_OUTDUPL_FRAME_INFO &fi) {
+    const int W = c->width, H = c->height;
+    long cl = 0, ct = 0, cr = W, cb = H;
+    {
+        const int rw = c->act_rw.load(std::memory_order_relaxed), rh = c->act_rh.load(std::memory_order_relaxed);
+        if (rw > 0 && rh > 0) {          // window / region capture
+            const int rx = c->act_rx.load(std::memory_order_relaxed), ry = c->act_ry.load(std::memory_order_relaxed);
+            const long l = std::max(0, rx), t = std::max(0, ry);
+            const long r = std::min((long)W, (long)rx + rw), b = std::min((long)H, (long)ry + rh);
+            if (r > l && b > t) { cl = l; ct = t; cr = r; cb = b; }
+        }
+    }
+    const unsigned long long watch_area = (unsigned long long)(cr - cl) * (unsigned long long)(cb - ct);
+    c->act_area_px.store(watch_area, std::memory_order_relaxed);
+    c->act_frames.fetch_add(1, std::memory_order_relaxed);
+
+    // The first image after (re)opening is the whole desktop, not a change.
+    if (c->act_first.exchange(false, std::memory_order_relaxed)) return;
+
+    unsigned long long frame_px = 0;
+    if (c->rotated || fi.TotalMetadataBufferSize == 0) {
+        c->act_nometa.fetch_add(1, std::memory_order_relaxed);
+        frame_px = watch_area;                       // presented, but DXGI says nothing about where
+    } else {
+        if (GetTickCount64() - c->act_own_tick >= 500) {
+            c->act_own.clear();
+            CapActOwnWin ctx{GetCurrentProcessId(), (long)c->act_ox, (long)c->act_oy, &c->act_own};
+            EnumWindows(cap_act_enum_own, reinterpret_cast<LPARAM>(&ctx));
+            c->act_own_tick = GetTickCount64();
+        }
+        const UINT total = fi.TotalMetadataBufferSize;
+        if (c->act_meta.size() < total) c->act_meta.resize(total);
+        UINT move_bytes = 0, dirty_bytes = 0;
+        bool ok = SUCCEEDED(c->duplication->GetFrameMoveRects(
+            total, reinterpret_cast<DXGI_OUTDUPL_MOVE_RECT *>(c->act_meta.data()), &move_bytes)) && move_bytes <= total;
+        if (ok)
+            ok = SUCCEEDED(c->duplication->GetFrameDirtyRects(
+                total - move_bytes, reinterpret_cast<RECT *>(c->act_meta.data() + move_bytes), &dirty_bytes)) &&
+                move_bytes + dirty_bytes <= total;
+        if (!ok) {
+            frame_px = watch_area;
+        } else {
+            const auto *mv = reinterpret_cast<const DXGI_OUTDUPL_MOVE_RECT *>(c->act_meta.data());
+            for (UINT i = 0; i < move_bytes / sizeof(DXGI_OUTDUPL_MOVE_RECT); ++i) {
+                const RECT &d = mv[i].DestinationRect;
+                if (cap_act_inside_any(c->act_own, d)) continue;
+                frame_px += cap_act_clip_area(d.left, d.top, d.right, d.bottom, cl, ct, cr, cb);
+            }
+            const auto *dr = reinterpret_cast<const RECT *>(c->act_meta.data() + move_bytes);
+            for (UINT i = 0; i < dirty_bytes / sizeof(RECT); ++i) {
+                if (cap_act_inside_any(c->act_own, dr[i])) continue;
+                frame_px += cap_act_clip_area(dr[i].left, dr[i].top, dr[i].right, dr[i].bottom, cl, ct, cr, cb);
+            }
+            if (frame_px > watch_area) frame_px = watch_area;   // rectangles may overlap
+        }
+    }
+    if (frame_px) c->act_changed_px.fetch_add(frame_px, std::memory_order_relaxed);
+}
+
 // Frame acquisition shared by the CPU (BGRA) and GPU (NV12) paths.
 enum class DxAcq { Timeout, Lost, Error, Idle, New };
 
@@ -768,9 +882,20 @@ static DxAcq dx_acquire(DxCapCtx *c, int timeout_ms, ComPtr<ID3D11Texture2D> &te
         c->acquired = false;
     }
 
+    // Frames were thrown away while paused (hr_dx_activity_drain): no cached picture is current any more.
+    if (c->drain_dirty) {
+        c->drain_dirty = false;
+        c->reset_tracking();
+        c->mf_have_picture = false; c->mf_picture_pending = false; c->pv_have_pending = false;
+    }
+
     DXGI_OUTDUPL_FRAME_INFO fi{};
     ComPtr<IDXGIResource>   res;
     HRESULT hr = c->duplication->AcquireNextFrame((UINT)timeout_ms, &fi, &res);
+
+    // Fail-safe for the activity counter: live only while this call keeps answering.
+    c->act_tick.store(GetTickCount64(), std::memory_order_relaxed);
+    c->act_live.store((hr == DXGI_ERROR_WAIT_TIMEOUT || SUCCEEDED(hr)) ? 1 : 0, std::memory_order_relaxed);
 
     if (hr == DXGI_ERROR_WAIT_TIMEOUT)    return DxAcq::Timeout;
     if (hr == DXGI_ERROR_ACCESS_LOST ||
@@ -779,6 +904,10 @@ static DxAcq dx_acquire(DxCapCtx *c, int timeout_ms, ComPtr<ID3D11Texture2D> &te
 
     c->acquired = true;
     ++c->st_acquired;
+
+    if (c->act_on.load(std::memory_order_relaxed) &&
+        !(fi.LastPresentTime.QuadPart == 0 && fi.AccumulatedFrames == 0))
+        dx_activity_account(c, fi);
 
     // Pointer-only update: LastPresentTime == 0 AND AccumulatedFrames == 0.
     if (c->have_image && fi.LastPresentTime.QuadPart == 0 && fi.AccumulatedFrames == 0) {
@@ -1491,393 +1620,104 @@ HR_EXPORT int hr_gpu_sched_set_process(void *hProcess, int level) {
 #endif
 }
 
-/* -------------------------------------------------------------------------
- * Screen activity probe  (Settings: auto_pause_on_idle - see idle_detect.h)
- *
- * Answers one question for RecordingController: "how much of the screen is changing?". It has nothing to do
- * with the capture itself and does not share any state with it, so the capture path is untouched. It runs ONLY
- * while a recording with auto_pause_on_idle is going; with the option off no thread, no D3D device and no
- * duplication exist.
- *
- * What it does: its own small D3D11 device + its own desktop duplication of the same output, a thread that waits
- * for DXGI's "the picture changed" signal and adds up the area of the dirty / move rectangles DXGI reports.
- * It never copies, maps or reads a single pixel. Pointer-only updates are skipped (not activity). Because it
- * is a separate duplication it keeps working while the recording is paused, which is exactly when the
- * answer is needed to resume.
- *
- * Fail-safe: whenever it cannot tell (duplication lost / not available / not yet started) it says "not live",
- * and the caller then treats the screen as active.
- * ---------------------------------------------------------------------- */
+// -------------------------------------------------------------------------
+// Screen activity counter (auto_pause_on_idle, see idle_detect.h). Fed by dx_acquire(); while the recording is
+// paused the pipeline calls hr_dx_activity_drain() so the screen waking up is still noticed. When there is no
+// recent answer from DXGI, read() reports "not live" and the caller treats the screen as active.
+// ----------------------------------------------------------------------
+
+// Switches the counting on or off. Switching on starts a fresh count.
+HR_EXPORT void hr_dx_activity_enable(void *handle, int on) {
 #ifdef _WIN32
-namespace {
-
-struct DxActivityProbe {
-    int adapter_idx = 0;
-    int output_idx  = 0;
-    std::atomic<bool> stop{false};
-    std::atomic<unsigned long long> changed_px{0};   /* running total of changed pixels             */
-    std::atomic<unsigned long long> area_px{0};      /* size of the watched area                    */
-    std::atomic<int> live{0};                        /* 1 = a duplication is held and answering     */
-    std::atomic<int> rx{0}, ry{0}, rw{0}, rh{0};     /* watched rectangle, output-relative; w<=0: all */
-    int ox = 0, oy = 0;                              /* top-left of the output on the virtual desktop (probe thread only) */
-    std::mutex diag_mu;                              /* guards diag                                 */
-    std::string diag;                                /* why the probe is (not) live, for the log    */
-    std::thread th;
-};
-
-static void activity_set_diag(DxActivityProbe *p, const std::string &s) {
-    std::lock_guard<std::mutex> lk(p->diag_mu);
-    p->diag = s;
-}
-
-static std::string activity_hex(HRESULT hr) {
-    char b[16];
-    std::snprintf(b, sizeof(b), "0x%08lX", (unsigned long)hr);
-    return b;
-}
-
-/* Redraws inside HomRec's own windows (the recording timer, level meters) are not screen activity. */
-struct ActivityOwnWin { DWORD pid; long ox, oy; std::vector<RECT> *out; };
-
-static BOOL CALLBACK activity_enum_own(HWND h, LPARAM lp) {
-    auto *c = reinterpret_cast<ActivityOwnWin *>(lp);
-    DWORD pid = 0;
-    GetWindowThreadProcessId(h, &pid);
-    RECT r{};
-    if (pid == c->pid && IsWindowVisible(h) && !IsIconic(h) && GetWindowRect(h, &r)) {
-        OffsetRect(&r, (int)-c->ox, (int)-c->oy);      /* output-relative, like the DXGI rectangles */
-        c->out->push_back(r);
+    if (!handle) return;
+    auto *c = static_cast<DxCapCtx *>(handle);
+    if (on) {
+        c->act_changed_px.store(0, std::memory_order_relaxed);
+        c->act_frames.store(0, std::memory_order_relaxed);
+        c->act_nometa.store(0, std::memory_order_relaxed);
+        c->act_first.store(true, std::memory_order_relaxed);
     }
-    return TRUE;
-}
-
-static bool activity_inside_any(const std::vector<RECT> &own, const RECT &d) {
-    for (const RECT &r : own)
-        if (d.left >= r.left && d.top >= r.top && d.right <= r.right && d.bottom <= r.bottom) return true;
-    return false;
-}
-
-static unsigned long long activity_clip_area(long l, long t, long r, long b,
-                                             long cl, long ct, long cr, long cb) {
-    const long L = std::max(l, cl), T = std::max(t, ct), R = std::min(r, cr), B = std::min(b, cb);
-    if (R <= L || B <= T) return 0;
-    return (unsigned long long)(R - L) * (unsigned long long)(B - T);
-}
-
-/* Sleeps in short steps so that stop is noticed quickly. */
-static void activity_sleep(DxActivityProbe *p, int ms) {
-    for (int waited = 0; waited < ms && !p->stop.load(std::memory_order_relaxed); waited += 20)
-        Sleep(20);
-}
-
-/* The (adapter, output) pairs the probe may duplicate: the one asked for first, then - exactly as hr_dx_create()
- * does for the capture - every other adapter that lists a monitor at the same desktop position. On a PC with two
- * GPUs (laptop: Intel iGPU + NVIDIA) Windows can list a monitor under an adapter that does not drive it;
- * DuplicateOutput then fails with DXGI_ERROR_UNSUPPORTED and only the adapter that really drives the monitor
- * works. Without this the probe stayed "not live" for ever on such a PC and auto-pause never paused. */
-static void activity_candidates(IDXGIFactory1 *factory, int adapter_idx, int output_idx,
-                                std::vector<std::pair<int, int>> &out) {
-    out.clear();
-    out.emplace_back(adapter_idx, output_idx);
-    DXGI_OUTPUT_DESC want{};
-    {
-        ComPtr<IDXGIAdapter1> a;
-        ComPtr<IDXGIOutput> o;
-        if (FAILED(factory->EnumAdapters1((UINT)adapter_idx, &a)) ||
-            FAILED(a->EnumOutputs((UINT)output_idx, &o)) ||
-            FAILED(o->GetDesc(&want)))
-            return;                                    /* position unknown: the requested pair is all we have */
-    }
-    for (UINT ai = 0; ai < 16; ++ai) {
-        ComPtr<IDXGIAdapter1> a;
-        if (FAILED(factory->EnumAdapters1(ai, &a))) break;
-        for (UINT oi = 0; oi < 16; ++oi) {
-            ComPtr<IDXGIOutput> o;
-            if (FAILED(a->EnumOutputs(oi, &o))) break;
-            if ((int)ai == adapter_idx && (int)oi == output_idx) continue;
-            DXGI_OUTPUT_DESC d{};
-            if (FAILED(o->GetDesc(&d))) continue;
-            if (d.DesktopCoordinates.left == want.DesktopCoordinates.left &&
-                d.DesktopCoordinates.top  == want.DesktopCoordinates.top)
-                out.emplace_back((int)ai, (int)oi);
-        }
-    }
-}
-
-/* One attempt on one (adapter, output). On failure `stage` names the call that failed and the HRESULT is returned. */
-static HRESULT activity_try(IDXGIFactory1 *factory, int ai, int oi, ComPtr<ID3D11Device> &dev,
-                            ComPtr<IDXGIOutputDuplication> &dup, ComPtr<IDXGIOutput> &output,
-                            const char *&stage) {
-    dev.Reset(); dup.Reset(); output.Reset();
-    ComPtr<IDXGIAdapter1> adapter;
-    HRESULT hr = factory->EnumAdapters1((UINT)ai, &adapter);
-    if (FAILED(hr)) { stage = "EnumAdapters1"; return hr; }
-    D3D_FEATURE_LEVEL fl = (D3D_FEATURE_LEVEL)0;
-    hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                           nullptr, 0, D3D11_SDK_VERSION, &dev, &fl, nullptr);
-    if (FAILED(hr)) { stage = "D3D11CreateDevice"; return hr; }
-    hr = adapter->EnumOutputs((UINT)oi, &output);
-    if (FAILED(hr)) { stage = "EnumOutputs"; return hr; }
-    ComPtr<IDXGIOutput1> output1;
-    hr = output.As(&output1);
-    if (FAILED(hr)) { stage = "IDXGIOutput1"; return hr; }
-    /* The capture retries these a few times (another duplication of the same output may still be settling). */
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        hr = output1->DuplicateOutput(dev.Get(), &dup);
-        if (SUCCEEDED(hr)) return S_OK;
-        if (hr != E_ACCESSDENIED &&
-            hr != static_cast<HRESULT>(DXGI_ERROR_ACCESS_DENIED) &&
-            hr != static_cast<HRESULT>(DXGI_ERROR_NOT_CURRENTLY_AVAILABLE) &&
-            hr != static_cast<HRESULT>(DXGI_ERROR_SESSION_DISCONNECTED) &&
-            hr != E_INVALIDARG)
-            break;
-        Sleep(20);
-    }
-    stage = "DuplicateOutput";
-    return hr;
-}
-
-static bool activity_open(DxActivityProbe *p, ComPtr<ID3D11Device> &dev,
-                          ComPtr<IDXGIOutputDuplication> &dup, int &w, int &h, bool &rotated) {
-    dup.Reset();
-    dev.Reset();
-    ComPtr<IDXGIFactory1> factory;
-    const HRESULT fhr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(factory.GetAddressOf()));
-    if (FAILED(fhr)) {
-        activity_set_diag(p, "CreateDXGIFactory1 failed " + activity_hex(fhr));
-        return false;
-    }
-    std::vector<std::pair<int, int>> cands;
-    activity_candidates(factory.Get(), p->adapter_idx, p->output_idx, cands);
-
-    std::string failures;                              /* what went wrong on the pairs tried before the one that worked */
-    for (const auto &c : cands) {
-        ComPtr<IDXGIOutput> output;
-        const char *stage = "";
-        const HRESULT hr = activity_try(factory.Get(), c.first, c.second, dev, dup, output, stage);
-        if (FAILED(hr)) {
-            if (!failures.empty()) failures += "; ";
-            failures += "adapter " + std::to_string(c.first) + " output " + std::to_string(c.second) + ": " +
-                        stage + " failed " + activity_hex(hr);
-            continue;
-        }
-        DXGI_OUTPUT_DESC od{};
-        if (SUCCEEDED(output->GetDesc(&od))) { p->ox = od.DesktopCoordinates.left; p->oy = od.DesktopCoordinates.top; }
-        DXGI_OUTDUPL_DESC dd{};
-        dup->GetDesc(&dd);
-        w = (int)dd.ModeDesc.Width;
-        h = (int)dd.ModeDesc.Height;
-        rotated = (dd.Rotation != DXGI_MODE_ROTATION_IDENTITY && dd.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED);
-        std::string ok = "watching adapter " + std::to_string(c.first) + " output " + std::to_string(c.second);
-        if (!failures.empty()) ok += " (earlier attempts failed: " + failures + ")";
-        activity_set_diag(p, ok);
-        if (w > 0 && h > 0) return true;
-        dup.Reset(); dev.Reset();
-        failures += (failures.empty() ? "" : "; ") + std::string("adapter ") + std::to_string(c.first) +
-                    " output " + std::to_string(c.second) + ": the duplication reports a 0x0 size";
-    }
-    dup.Reset();
-    dev.Reset();
-    activity_set_diag(p, failures);
-    return false;
-}
-
-static void activity_thread(DxActivityProbe *p) {
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    try {
-        ComPtr<ID3D11Device> dev;
-        ComPtr<IDXGIOutputDuplication> dup;
-        std::vector<uint8_t> meta;
-        int w = 0, h = 0;
-        bool rotated = false;
-        bool first_after_open = true;
-        std::vector<RECT> own;                    /* HomRec's own visible windows, refreshed twice a second */
-        ULONGLONG own_tick = 0;
-
-        while (!p->stop.load(std::memory_order_relaxed)) {
-            if (!dup) {
-                p->live.store(0, std::memory_order_relaxed);
-                if (!activity_open(p, dev, dup, w, h, rotated)) {
-                    dup.Reset(); dev.Reset();
-                    activity_sleep(p, 1000);          /* UAC prompt, mode change, GPU reset...: try again */
-                    continue;
-                }
-                first_after_open = true;
-            }
-
-            /* The part of the output that is being watched (window / region capture crops it). Worked out
-             * BEFORE waiting, so the size is known even on a screen that never changes (only timeouts). */
-            long cl = 0, ct = 0, cr = w, cb = h;
-            {
-                const int rw = p->rw.load(std::memory_order_relaxed), rh = p->rh.load(std::memory_order_relaxed);
-                if (rw > 0 && rh > 0) {
-                    const int rx = p->rx.load(std::memory_order_relaxed), ry = p->ry.load(std::memory_order_relaxed);
-                    const long l = std::max(0, rx), t = std::max(0, ry);
-                    const long r = std::min((long)w, (long)rx + rw), b = std::min((long)h, (long)ry + rh);
-                    if (r > l && b > t) { cl = l; ct = t; cr = r; cb = b; }
-                }
-            }
-            const unsigned long long watch_area = (unsigned long long)(cr - cl) * (unsigned long long)(cb - ct);
-            p->area_px.store(watch_area, std::memory_order_relaxed);
-
-            if (GetTickCount64() - own_tick >= 500) {
-                own.clear();
-                ActivityOwnWin ctx{GetCurrentProcessId(), (long)p->ox, (long)p->oy, &own};
-                EnumWindows(activity_enum_own, reinterpret_cast<LPARAM>(&ctx));
-                own_tick = GetTickCount64();
-            }
-
-            DXGI_OUTDUPL_FRAME_INFO fi{};
-            ComPtr<IDXGIResource> res;
-            const HRESULT hr = dup->AcquireNextFrame(100, &fi, &res);
-            if (hr == DXGI_ERROR_WAIT_TIMEOUT) {      /* nothing changed in 100 ms: a valid "idle" answer */
-                p->live.store(1, std::memory_order_relaxed);
-                continue;
-            }
-            if (FAILED(hr)) {                         /* access lost / invalid call / anything else */
-                activity_set_diag(p, "AcquireNextFrame failed " + activity_hex(hr) + ", reopening");
-                dup.Reset(); dev.Reset();
-                p->live.store(0, std::memory_order_relaxed);
-                activity_sleep(p, 500);
-                continue;
-            }
-            res.Reset();                               /* the picture itself is never touched */
-            p->live.store(1, std::memory_order_relaxed);
-
-            const bool pointer_only = (fi.LastPresentTime.QuadPart == 0 && fi.AccumulatedFrames == 0);
-            if (!pointer_only) {
-                unsigned long long frame_px = 0;
-                if (first_after_open) {
-                    /* The first image after (re)opening is the whole desktop, not a change. */
-                } else if (rotated || fi.TotalMetadataBufferSize == 0) {
-                    frame_px = watch_area;            /* an image was presented but we can't say where */
-                } else {
-                    const UINT total = fi.TotalMetadataBufferSize;
-                    if (meta.size() < total) meta.resize(total);
-                    UINT move_bytes = 0, dirty_bytes = 0;
-                    bool ok = SUCCEEDED(dup->GetFrameMoveRects(
-                        total, reinterpret_cast<DXGI_OUTDUPL_MOVE_RECT *>(meta.data()), &move_bytes)) &&
-                        move_bytes <= total;
-                    if (ok)
-                        ok = SUCCEEDED(dup->GetFrameDirtyRects(
-                            total - move_bytes, reinterpret_cast<RECT *>(meta.data() + move_bytes), &dirty_bytes)) &&
-                            move_bytes + dirty_bytes <= total;
-                    if (!ok) {
-                        frame_px = watch_area;
-                    } else {
-                        const auto *mv = reinterpret_cast<const DXGI_OUTDUPL_MOVE_RECT *>(meta.data());
-                        for (UINT i = 0; i < move_bytes / sizeof(DXGI_OUTDUPL_MOVE_RECT); ++i) {
-                            const RECT &d = mv[i].DestinationRect;      /* where the pixels ended up */
-                            if (activity_inside_any(own, d)) continue;
-                            frame_px += activity_clip_area(d.left, d.top, d.right, d.bottom, cl, ct, cr, cb);
-                        }
-                        const auto *dr = reinterpret_cast<const RECT *>(meta.data() + move_bytes);
-                        for (UINT i = 0; i < dirty_bytes / sizeof(RECT); ++i) {
-                            if (activity_inside_any(own, dr[i])) continue;
-                            frame_px += activity_clip_area(dr[i].left, dr[i].top, dr[i].right, dr[i].bottom,
-                                                           cl, ct, cr, cb);
-                        }
-                        if (frame_px > watch_area) frame_px = watch_area;   /* rectangles may overlap */
-                    }
-                }
-                if (frame_px) p->changed_px.fetch_add(frame_px, std::memory_order_relaxed);
-                first_after_open = false;
-            }
-            dup->ReleaseFrame();
-        }
-    } catch (...) {
-        /* never let an exception leave a bare thread (that would end the whole process) */
-    }
-    p->live.store(0, std::memory_order_relaxed);
-}
-
-} // namespace
-#endif
-
-//  Starts the probe on DXGI output `output_idx` of adapter `adapter_idx` (the same numbers the capture uses).
-//  Returns null if it could not even start the thread; a probe that starts but cannot get a duplication
-//  simply keeps reporting "not live".
-HR_EXPORT void *hr_dx_activity_start(int adapter_idx, int output_idx) {
-#ifdef _WIN32
-    DxActivityProbe *p = nullptr;
-    try {
-        p = new DxActivityProbe();
-        p->adapter_idx = adapter_idx;
-        p->output_idx  = output_idx;
-        p->th = std::thread(activity_thread, p);
-    } catch (...) {
-        delete p;
-        return nullptr;
-    }
-    return p;
+    c->act_on.store(on ? 1 : 0, std::memory_order_relaxed);
 #else
-    (void)adapter_idx; (void)output_idx;
-    return nullptr;
+    (void)handle; (void)on;
 #endif
 }
 
-// Which part of the output to watch, in the output's own pixel coordinates. w or h <= 0 = the whole output.
+// Part of the output to watch, in its own pixels. w or h <= 0: all of it.
 HR_EXPORT void hr_dx_activity_set_rect(void *handle, int x, int y, int w, int h) {
 #ifdef _WIN32
     if (!handle) return;
-    auto *p = static_cast<DxActivityProbe *>(handle);
-    p->rx.store(x, std::memory_order_relaxed);
-    p->ry.store(y, std::memory_order_relaxed);
-    p->rw.store(w, std::memory_order_relaxed);
-    p->rh.store(h, std::memory_order_relaxed);
+    auto *c = static_cast<DxCapCtx *>(handle);
+    c->act_rx.store(x, std::memory_order_relaxed);
+    c->act_ry.store(y, std::memory_order_relaxed);
+    c->act_rw.store(w, std::memory_order_relaxed);
+    c->act_rh.store(h, std::memory_order_relaxed);
 #else
     (void)handle; (void)x; (void)y; (void)w; (void)h;
 #endif
 }
 
-// Reads the running total of changed pixels and the size of the watched area. Returns 1 while the probe
-// holds a working duplication, 0 when it cannot tell (the caller must then treat the screen as active).
-HR_EXPORT int hr_dx_activity_read(void *handle, unsigned long long *changed_px, unsigned long long *area_px) {
+// Changed pixels so far, watched area, and two diagnostics (counted frames; of those, frames without change
+// rectangles, each counted as "everything changed"). Returns 1 while DXGI keeps answering, else 0.
+HR_EXPORT int hr_dx_activity_read(void *handle, unsigned long long *changed_px, unsigned long long *area_px,
+                                   unsigned long long *frames, unsigned long long *nometa_frames) {
 #ifdef _WIN32
+    if (changed_px)    *changed_px = 0;
+    if (area_px)       *area_px = 0;
+    if (frames)        *frames = 0;
+    if (nometa_frames) *nometa_frames = 0;
     if (!handle) return 0;
-    auto *p = static_cast<DxActivityProbe *>(handle);
-    if (changed_px) *changed_px = p->changed_px.load(std::memory_order_relaxed);
-    if (area_px)    *area_px    = p->area_px.load(std::memory_order_relaxed);
-    return p->live.load(std::memory_order_relaxed) ? 1 : 0;
+    auto *c = static_cast<DxCapCtx *>(handle);
+    if (!c->act_on.load(std::memory_order_relaxed)) return 0;
+    unsigned long long area = c->act_area_px.load(std::memory_order_relaxed);
+    if (area == 0 && c->width > 0 && c->height > 0)      // nothing counted yet: the whole output
+        area = (unsigned long long)c->width * (unsigned long long)c->height;
+    if (changed_px)    *changed_px    = c->act_changed_px.load(std::memory_order_relaxed);
+    if (area_px)       *area_px       = area;
+    if (frames)        *frames        = c->act_frames.load(std::memory_order_relaxed);
+    if (nometa_frames) *nometa_frames = c->act_nometa.load(std::memory_order_relaxed);
+    const unsigned long long age = GetTickCount64() - c->act_tick.load(std::memory_order_relaxed);
+    return (c->act_live.load(std::memory_order_relaxed) && age < 5000ULL) ? 1 : 0;
 #else
     (void)handle;
-    if (changed_px) *changed_px = 0;
-    if (area_px)    *area_px = 0;
+    if (changed_px)    *changed_px = 0;
+    if (area_px)       *area_px = 0;
+    if (frames)        *frames = 0;
+    if (nometa_frames) *nometa_frames = 0;
     return 0;
 #endif
 }
 
-// One line of text for the log: which adapter / output the probe watches, or which call failed with which
-// HRESULT on every adapter / output it tried. Empty before the first attempt. Returns the length written.
-HR_EXPORT int hr_dx_activity_diag(void *handle, char *buf, int buf_len) {
-    if (buf && buf_len > 0) buf[0] = '\0';
+// Capture thread, while paused: takes one frame (waits up to timeout_ms), counts it and discards the picture.
+// Returns HR_DX_OK when a frame was consumed.
+HR_EXPORT int hr_dx_activity_drain(void *handle, int timeout_ms) {
 #ifdef _WIN32
-    if (!handle || !buf || buf_len <= 0) return 0;
-    auto *p = static_cast<DxActivityProbe *>(handle);
-    std::string s;
-    {
-        std::lock_guard<std::mutex> lk(p->diag_mu);
-        s = p->diag;
+    if (!handle) return HR_DX_ERROR;
+    auto *c = static_cast<DxCapCtx *>(handle);
+    if (!c->duplication) {                        // lost earlier, not rebuilt yet
+        c->act_live.store(0, std::memory_order_relaxed);
+        Sleep(100);
+        return FAILED(c->reset()) ? HR_DX_LOST : HR_DX_TIMEOUT;
     }
-    if ((int)s.size() >= buf_len) s.resize((size_t)buf_len - 1);
-    std::memcpy(buf, s.c_str(), s.size() + 1);
-    return (int)s.size();
+    ComPtr<ID3D11Texture2D> tex;
+    DxBox box;
+    const DxAcq r = dx_acquire(c, timeout_ms, tex, box);
+    dx_release(c);
+    tex.Reset();
+    switch (r) {
+        case DxAcq::New:     c->drain_dirty = true; return HR_DX_OK;
+        case DxAcq::Timeout:
+        case DxAcq::Idle:    return HR_DX_TIMEOUT;
+        case DxAcq::Lost:
+        case DxAcq::Error:
+            Sleep(100);                           // mode change, UAC prompt, GPU reset: rebuild
+            c->reset();
+            return r == DxAcq::Lost ? HR_DX_LOST : HR_DX_ERROR;
+    }
+    return HR_DX_ERROR;
 #else
-    (void)handle;
-    return 0;
-#endif
-}
-
-// Stops the thread (waits up to about 100 ms) and frees everything.
-HR_EXPORT void hr_dx_activity_stop(void *handle) {
-#ifdef _WIN32
-    if (!handle) return;
-    auto *p = static_cast<DxActivityProbe *>(handle);
-    p->stop.store(true, std::memory_order_relaxed);
-    if (p->th.joinable()) p->th.join();
-    delete p;
-#else
-    (void)handle;
+    (void)handle; (void)timeout_ms;
+    return HR_DX_ERROR;
 #endif
 }
 

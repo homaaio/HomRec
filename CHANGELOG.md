@@ -15,6 +15,18 @@ welcome to changelog :D
 
 - **Update button:** label in the bottom bar that runs the same flow as Help > Check for Updates. New setting `show_update_button` (default true, alias update_button).
 
+### Fixed
+- **Auto-pause on idle never paused on any PC:** the screen was watched by a second desktop duplication of the same
+  monitor, opened next to the capture's own. Windows allows one duplication per monitor and process, so it failed with
+  `DuplicateOutput failed 0x80070057` (E_INVALIDARG) and the log said `no screen signal from the probe` once a minute.
+  Seen in a user's log: one Intel UHD 600 laptop, 0x80070057 on every recording for a month. The changed-area count now
+  happens inside the capture (`dx_acquire`) on the frames it receives anyway, and while the recording is paused the
+  capture thread keeps receiving and discarding frames (`hr_dx_activity_drain`) so the screen waking up is noticed.
+  The old probe thread and `hr_dx_activity_start/stop/diag` are removed. The log line now shows how many frames were
+  counted and how many came without change rectangles. Window capture (Windows.Graphics.Capture) and full-GPU
+  (ddagrab) capture are still not supported, as before. Not built and not run: written without a Windows build
+  environment (no MinGW here), so it needs a compile and a test on a real PC.
+
 [Version 3.1.6] - 2026-12-20
 
 ### Added

@@ -759,8 +759,8 @@ static std::string HrIdleFmt(double v) {
 
 void RecordingController::StopIdleProbe(bool resume_if_paused) {
     if (idle_probe_) {
-        hr_dx_activity_stop(idle_probe_);
-        idle_probe_ = nullptr;
+        if (pipeline_) hr_pl_activity_enable(pipeline_, 0);
+        idle_probe_ = false;
     }
     // Switching the option off while we hold the recording paused must not leave it paused for good.
     if (resume_if_paused && auto_paused_by_idle_ && state_.paused) {
@@ -795,19 +795,19 @@ void RecordingController::PollIdle() {
                         "Capture - the recording is not paused automatically.");
             return;
         }
-        idle_probe_ = hr_dx_activity_start(0, capture_output_idx_);
-        if (!idle_probe_) {
-            hr::log::warn("Recording: auto-pause on idle could not start its screen probe - the recording is not "
-                        "paused automatically.");
+        if (!pipeline_) {
+            hr::log::warn("Recording: auto-pause on idle could not start - there is no capture pipeline, so the "
+                        "recording is not paused automatically.");
             return;
         }
+        hr_pl_activity_enable(pipeline_, 1);
+        idle_probe_ = true;
         HrIdle::Config c0;
         c0.threshold_pct = state_.idle_threshold_pct;
         c0.idle_sec = (double)state_.idle_duration_sec;
         idle_det_.SetConfig(c0);
         idle_det_.Reset(HrIdleNowSec());
-        // The first status line (rate, or why there is no signal) comes 3 s after the start, then once a minute.
-        // It used to fire on the very first tick, before the probe had opened its duplication.
+        // The first status line comes 3 s after the start, then once a minute.
         idle_last_log_sec_ = HrIdleNowSec() - 57.0;
         hr::log::info("Recording: auto-pause on idle is on - pauses after " + std::to_string((int)idle_det_.config().idle_sec) +
                     " s without screen changes (counts as activity: more than " +
@@ -822,20 +822,18 @@ void RecordingController::PollIdle() {
     idle_det_.SetConfig(c);
 
     // Window / region capture: only the recorded part of the monitor counts. crop_w_ == 0 = the whole monitor.
-    hr_dx_activity_set_rect(idle_probe_, crop_x_, crop_y_, crop_w_, crop_h_);
+    hr_pl_activity_set_rect(pipeline_, crop_x_, crop_y_, crop_w_, crop_h_);
 
-    unsigned long long changed = 0, area = 0;
-    const bool live = hr_dx_activity_read(idle_probe_, &changed, &area) != 0;
+    unsigned long long changed = 0, area = 0, frames = 0, nometa = 0;
+    const bool live = hr_pl_activity_read(pipeline_, &changed, &area, &frames, &nometa) != 0;
     const double now = HrIdleNowSec();
+    // For the log: counted frames, and those without change rectangles (each counts as "everything changed").
+    const std::string diag = "counted frames: " + std::to_string(frames) + ", without change rectangles: " + std::to_string(nometa);
 
-    // Once per recording: which adapter / output the probe ended up on (on a PC with two GPUs it can differ from
-    // the one the capture was first asked for).
+    // Once per recording.
     if (live && !idle_live_logged_) {
         idle_live_logged_ = true;
-        char dbuf[320] = {0};
-        hr_dx_activity_diag(idle_probe_, dbuf, (int)sizeof(dbuf));
-        hr::log::info(std::string("Recording: auto-pause on idle - the screen probe is running") +
-                    (dbuf[0] ? std::string(" (") + dbuf + ")" : std::string()) + ".");
+        hr::log::info("Recording: auto-pause on idle - the screen signal comes from the capture (frames it already receives).");
     }
 
     // The user resumed by hand while we had paused: that pause is over, start counting from now.
@@ -880,13 +878,11 @@ void RecordingController::PollIdle() {
                 idle_last_log_sec_ = now;
                 if (live && idle_det_.rate_known() && rate >= idle_det_.config().threshold_pct)
                     hr::log::info("Recording: auto-pause on idle - the screen is active: " + HrIdleFmt(rate) +
-                                " % of the area changing per second (limit " + HrIdleFmt(idle_det_.config().threshold_pct) + " %).");
-                else if (!live) {
-                    char dbuf[320] = {0};
-                    hr_dx_activity_diag(idle_probe_, dbuf, (int)sizeof(dbuf));
-                    hr::log::info(std::string("Recording: auto-pause on idle - no screen signal from the probe, so it does not pause") +
-                                (dbuf[0] ? std::string(" (") + dbuf + ")" : std::string()) + ".");
-                }
+                                " % of the area changing per second (limit " + HrIdleFmt(idle_det_.config().threshold_pct) + " %; " +
+                                diag + ").");
+                else if (!live)
+                    hr::log::info("Recording: auto-pause on idle - no screen signal from the capture, so it does not pause (" +
+                                diag + ").");
             }
             break;
     }
