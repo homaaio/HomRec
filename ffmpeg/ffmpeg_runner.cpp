@@ -220,10 +220,10 @@ static bool _launch_win(FfmpegCtx *ctx, const std::wstring &cmdline) {
         SetHandleInformation(hOutRead, HANDLE_FLAG_INHERIT, 0);
     }
 
-    // ddagrab mode: send ffmpeg's stderr to a log file so that a failure mid-recording
+    // Send ffmpeg's stderr to a log file so that a failure mid-recording
     // (display mode change by a game, encoder error, ...) leaves its reason behind.
     HANDLE hErrLog = INVALID_HANDLE_VALUE;
-    if (ctx->gpu_capture && !ctx->log_path.empty()) {
+    if (!ctx->log_path.empty()) {
         SECURITY_ATTRIBUTES sa_log{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         hErrLog = CreateFileW(_utf8_to_wide(ctx->log_path).c_str(), GENERIC_WRITE,
                               FILE_SHARE_READ | FILE_SHARE_WRITE, &sa_log, CREATE_ALWAYS,
@@ -471,6 +471,8 @@ static std::wstring _build_cmdline(const FfmpegCtx *ctx) {
         // count comes from -progress instead (key=value blocks, independent of -loglevel).
         ss << L" -hide_banner -nostats -loglevel info";
         if (!ctx->progress_path.empty()) ss << L" -progress " << Q(ctx->progress_path);
+    } else if (!ctx->log_path.empty()) {
+        ss << L" -hide_banner -nostats -loglevel warning";   // only warnings and errors reach the log
     }
 
     if (ctx->gpu_capture) {

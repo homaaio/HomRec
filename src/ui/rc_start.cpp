@@ -342,6 +342,8 @@ bool RecordingController::Start(std::wstring &error_out) {
         hr_ff_set_pipe_input(ffproc_, HrPipeInputMode(state_));
         if (live_audio_rate_ > 0)
             hr_ff_set_audio_pipe(ffproc_, live_audio_rate_, HrAacKbps(state_.audio_aac_bitrate));
+        // Keeps ffmpeg's reason for LogFfmpegDeathDetails() if it dies mid-recording.
+        hr_ff_set_diag_paths(ffproc_, NarrowFromWide(HrLogPaths::LogFilePath(L"ffmpeg_pipe.log")).c_str(), "");
 
         if (hr_ff_start(ffproc_) != 0) {
             error_out = L"Failed to start the ffmpeg process.";

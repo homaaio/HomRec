@@ -8,6 +8,9 @@ welcome to changelog :D
   as the output (the others stayed next to it as `.partN` files).
 - **Fixed time limits on whole-file jobs:** MP3 export (120 s), `.mp4` copy (10 min) and audio decode (5 min) now add
   500 ms per MB of input, up to 6 h. Joining pieces is limited to 30 min instead of 3 min.
+- **No ffmpeg error text for normal recordings:** only the full-GPU (ddagrab) ffmpeg had a stderr log. The pipe
+  recording's ffmpeg now writes warnings and errors to `logs/ffmpeg_pipe.log`, and its last lines appear in
+  `homrec.log` if it dies mid-recording.
 - **Writer thread start/stop race:** the thread no longer sets its "running" flag again after it starts.
 - **Conversion worker pool:** a first job smaller than 640x480 no longer leaves the pool single-threaded afterwards.
 
