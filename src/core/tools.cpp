@@ -313,8 +313,7 @@ HR_EXPORT int hr_build_codec_args_ex(const wchar_t* codec,
 
     if (is_nvenc) {
         int cq = 32 - (int)((quality < 0 ? 0 : (quality > 100 ? 100 : quality)) / 100.0 * 15);
-        // Opt-in NVENC preset (AppState::nvenc_preset): p1..p7, anything else falls back to p4.
-        std::wstring nv_preset = L"p4";
+        std::wstring nv_preset = L"p2";
         if (nvenc_preset && nvenc_preset[0] == L'p' && nvenc_preset[1] >= L'1' &&
             nvenc_preset[1] <= L'7' && nvenc_preset[2] == L'\0')
             nv_preset = nvenc_preset;
