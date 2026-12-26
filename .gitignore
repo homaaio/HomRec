@@ -311,6 +311,10 @@ create/
 icons/
 plugins/
 !src/plugins/
+!/plugins/
+/plugins/*
+!/plugins/changelog/
+plugins/changelog/.store
 *.png
 !Assets/for_repo/*.png
 *.jpg
