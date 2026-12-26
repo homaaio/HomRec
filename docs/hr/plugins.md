@@ -197,6 +197,8 @@ Details:
 | Function | What it does |
 |---|---|
 | `homrec.show_toast(message, _, duration_ms)` | A small dark pop-up in the bottom-right corner of the main screen, always on top, closed by a timer. Pass `nil` as the second argument (it is ignored). `duration_ms` is a whole number of milliseconds, default `3000`. The box is about 280 x 80 pixels; long text is wrapped and cut. Example: `homrec.show_toast("Saved", nil, 5000)`. |
+| `homrec.show_list_window(title, subtitle, body [, store_key])` | A small centred window with a scrollable list, one line of `body` per row; a line ending in `:` is a heading. With `store_key` it has a **Don't show again** checkbox that stores `"0"` (checked) or `"1"` under that key. Only one such window exists at a time. |
+| `homrec.app_version()` | The HomRec version, for example `"3.1.7"`. |
 | `homrec.get_colors()` | Table of the current theme colours as `"#rrggbb"` strings: `bg`, `fg`, `accent`, `success`, `warning`, `error`, `surface`, `text`, `text_secondary`. |
 | `homrec.get_ffmpeg()` | The path of the ffmpeg in use (a string), or `nil` when none is resolved yet. |
 | `homrec.plugin_info()` | Table `{id=, name=, version=, author=}` of the calling plugin (empty strings for fields missing in `plugin.json`). |

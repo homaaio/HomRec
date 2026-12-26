@@ -5,8 +5,11 @@
 #include "../utils/log_paths.h"
 #include "../ui/theme.h"
 #include "../ui/recording_controller.h"
+#include "../ui/version.h"
 #include <windows.h>
 #include <wininet.h>
+#include <dwmapi.h>
+#include <uxtheme.h>
 #include <string>
 #include <cstdio>
 #include <cctype>
@@ -15,6 +18,7 @@
 #include <mutex>
 #include <atomic>
 #include <algorithm>
+#include <vector>
 
 extern "C" {
     #include "lua.h"
@@ -148,6 +152,189 @@ int L_show_toast(lua_State *L) {
     int duration = (int)luaL_optinteger(L, 3, 3000);
     ShowToastPopup(msg, duration);
     return 0;
+}
+
+// --- homrec.show_list_window(): title, subtitle, scrollable list, optional "Don't show again" ---
+struct ListWindowState {
+    std::wstring title, subtitle;
+    std::vector<std::wstring> lines;
+    std::string plugin_dir, store_key; // no checkbox when store_key is empty
+    ThemeColors c;
+    HBRUSH bg = nullptr;
+    HFONT titleFont = nullptr, textFont = nullptr, boldFont = nullptr;
+    int dpi = 96;
+    int Px(int v) const { return MulDiv(v, dpi, 96); }
+};
+
+LRESULT CALLBACK ListWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_NCCREATE) {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                          (LONG_PTR)reinterpret_cast<CREATESTRUCTW *>(lParam)->lpCreateParams);
+    }
+    auto *st = reinterpret_cast<ListWindowState *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!st) return DefWindowProcW(hwnd, msg, wParam, lParam);
+    switch (msg) {
+        case WM_ERASEBKGND: {
+            RECT r; GetClientRect(hwnd, &r);
+            FillRect((HDC)wParam, &r, st->bg);
+            return 1;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            SetBkMode(hdc, TRANSPARENT);
+            HGDIOBJ old = SelectObject(hdc, st->titleFont);
+            SetTextColor(hdc, st->c.accent);
+            RECT r = { st->Px(16), st->Px(14), st->Px(324), st->Px(50) };
+            DrawTextW(hdc, st->title.c_str(), -1, &r, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            SelectObject(hdc, st->textFont);
+            SetTextColor(hdc, st->c.text_secondary);
+            r = { st->Px(16), st->Px(52), st->Px(324), st->Px(74) };
+            DrawTextW(hdc, st->subtitle.c_str(), -1, &r, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            SelectObject(hdc, old);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_MEASUREITEM:
+            reinterpret_cast<MEASUREITEMSTRUCT *>(lParam)->itemHeight = st->Px(22);
+            return TRUE;
+        case WM_DRAWITEM: {
+            auto *d = reinterpret_cast<DRAWITEMSTRUCT *>(lParam);
+            FillRect(d->hDC, &d->rcItem, st->bg);
+            if (d->itemID >= st->lines.size()) return TRUE;
+            std::wstring text = st->lines[d->itemID];
+            if (text.empty()) return TRUE;
+            bool header = text.back() == L':';
+            COLORREF color = st->c.text;
+            if (header) {
+                color = text == L"Fixed:" ? st->c.success : text == L"Changed:" ? st->c.warning : st->c.accent;
+            } else {
+                text = L"\u2022  " + text;
+            }
+            SetBkMode(d->hDC, TRANSPARENT);
+            SetTextColor(d->hDC, color);
+            HGDIOBJ old = SelectObject(d->hDC, header ? st->boldFont : st->textFont);
+            RECT r = d->rcItem;
+            if (!header) r.left += st->Px(8);
+            DrawTextW(d->hDC, text.c_str(), -1, &r, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            SelectObject(d->hDC, old);
+            return TRUE;
+        }
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            SetBkMode((HDC)wParam, TRANSPARENT);
+            SetTextColor((HDC)wParam, st->c.text_secondary);
+            return (LRESULT)st->bg;
+        case WM_COMMAND:
+            if (LOWORD(wParam) == 2 && HIWORD(wParam) == BN_CLICKED) {
+                bool checked = SendMessageW((HWND)lParam, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                PluginStore::Set(st->plugin_dir, st->store_key, checked ? "0" : "1");
+            }
+            return 0;
+        case WM_TIMER: // delayed show, so the window ends up above the main window at startup
+            KillTimer(hwnd, 1);
+            ShowWindow(hwnd, SW_SHOWNORMAL);
+            SetForegroundWindow(hwnd);
+            SetFocus(GetDlgItem(hwnd, 1)); // mouse wheel scrolls the list
+            return 0;
+        case WM_NCDESTROY:
+            DeleteObject(st->bg);
+            DeleteObject(st->titleFont);
+            DeleteObject(st->textFont);
+            DeleteObject(st->boldFont);
+            delete st;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        default:
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+}
+
+void ShowListWindow(ListWindowState *st) {
+    static const wchar_t kClass[] = L"HomRecPluginList";
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = ListWindowProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = kClass;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+    RegisterClassW(&wc); // fails harmlessly after the first call
+    if (HWND old = FindWindowW(kClass, nullptr)) DestroyWindow(old);
+
+    HDC screen = GetDC(nullptr);
+    st->dpi = GetDeviceCaps(screen, LOGPIXELSY);
+    ReleaseDC(nullptr, screen);
+    auto font = [&](int height, int weight) {
+        return CreateFontW(-st->Px(height), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    };
+    st->titleFont = font(24, FW_BOLD);
+    st->textFont = font(14, FW_NORMAL);
+    st->boldFont = font(15, FW_BOLD);
+    st->bg = CreateSolidBrush(st->c.bg);
+
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    RECT wr = { 0, 0, st->Px(340), st->Px(420) };
+    AdjustWindowRect(&wr, style, FALSE);
+    int w = wr.right - wr.left, h = wr.bottom - wr.top;
+    HWND hwnd = CreateWindowExW(0, kClass, L"Changelog", style,
+                                (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2,
+                                w, h, nullptr, nullptr, inst, st);
+    if (!hwnd) return;
+    BOOL dark = GetRValue(st->c.bg) + GetGValue(st->c.bg) + GetBValue(st->c.bg) < 384;
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+
+    HWND list = CreateWindowExW(0, L"LISTBOX", L"",
+                                WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_NOSEL | LBS_NOINTEGRALHEIGHT,
+                                st->Px(16), st->Px(86), st->Px(308), st->Px(st->store_key.empty() ? 318 : 286),
+                                hwnd, (HMENU)1, inst, nullptr);
+    SetWindowTheme(list, dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    for (size_t i = 0; i < st->lines.size(); ++i) SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)i);
+
+    if (!st->store_key.empty()) {
+        HWND box = CreateWindowExW(0, L"BUTTON", L"Don't show again", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                                   st->Px(16), st->Px(386), st->Px(200), st->Px(22), hwnd, (HMENU)2, inst, nullptr);
+        SetWindowTheme(box, L"", L""); // the themed checkbox ignores the text colour
+        SendMessageW(box, WM_SETFONT, (WPARAM)st->textFont, FALSE);
+        bool off = PluginStore::Get(st->plugin_dir, st->store_key, "1") == "0";
+        SendMessageW(box, BM_SETCHECK, off ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+    SetTimer(hwnd, 1, 500, nullptr);
+}
+
+int L_show_list_window(lua_State *L) {
+    auto *uv = GetUpvalues(L);
+    const char *title = luaL_checkstring(L, 1);
+    const char *subtitle = luaL_checkstring(L, 2);
+    std::string body = luaL_checkstring(L, 3);
+    const char *store_key = luaL_optstring(L, 4, "");
+    if (*store_key && !HasPermission(uv, Perm::Store)) {
+        return luaL_error(L, "store access disabled for this plugin (see permissions in plugin.json)");
+    }
+    const ThemeColors *c = uv->engine->colors();
+    auto *st = new ListWindowState();
+    st->title = Utf8ToWide(title);
+    st->subtitle = Utf8ToWide(subtitle);
+    st->plugin_dir = uv->plugin_dir;
+    st->store_key = store_key;
+    st->c = c ? *c : GetBuiltinTheme("dark");
+    for (size_t start = 0; start < body.size(); ) {
+        size_t end = body.find('\n', start);
+        if (end == std::string::npos) end = body.size();
+        std::string line = body.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        st->lines.push_back(Utf8ToWide(line));
+        start = end + 1;
+    }
+    ShowListWindow(st);
+    return 0;
+}
+
+int L_app_version(lua_State *L) {
+    lua_pushstring(L, HR_APP_VERSION);
+    return 1;
 }
 
 int L_store_set(lua_State *L) {
@@ -621,6 +808,8 @@ void *Install(lua_State *L, LuaPluginEngine *engine, const std::string &plugin_i
     };
 
     registerFn("show_toast", L_show_toast);
+    registerFn("show_list_window", L_show_list_window);
+    registerFn("app_version", L_app_version);
     registerFn("store_set", L_store_set);
     registerFn("store_get", L_store_get);
     registerFn("settings_get", L_settings_get);
