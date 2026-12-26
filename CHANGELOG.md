@@ -11,8 +11,18 @@ welcome to changelog :D
 - **No ffmpeg error text for normal recordings:** only the full-GPU (ddagrab) ffmpeg had a stderr log. The pipe
   recording's ffmpeg now writes warnings and errors to `logs/ffmpeg_pipe.log`, and its last lines appear in
   `homrec.log` if it dies mid-recording.
+- **h264_nvenc, static screen:** the `fps` filter now runs after `hwupload`, so duplicated frames are not uploaded
+  again. Offline ffmpeg test on an RTX 3050 Ti Laptop (10 s 1080p60, input at 2 fps, median of 2 runs): ffmpeg peak
+  memory 296 -> 187 MB, CPU time 1.35 -> 0.23 s, same output size. Moving input: same size and SSIM. Not measured in
+  the app.
 - **Writer thread start/stop race:** the thread no longer sets its "running" flag again after it starts.
 - **Conversion worker pool:** a first job smaller than 640x480 no longer leaves the pool single-threaded afterwards.
+
+### Changed
+
+- **Default NVENC preset is p2, was p4** (`nvenc_preset`). Same offline test with a gameplay clip at quality 70:
+  encoder utilisation 17.5 -> 10.7 % at the same video clock, file 14.22 -> 14.72 MB, SSIM 0.97496 -> 0.97473.
+  Quality 100, hevc_nvenc and av1_nvenc were not measured.
 
 ### Added
 

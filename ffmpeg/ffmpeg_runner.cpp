@@ -559,14 +559,16 @@ static std::wstring _build_cmdline(const FfmpegCtx *ctx) {
             (ctx->output_width != ctx->width || ctx->output_height != ctx->height)) {
             vf += L"scale=" + std::to_wstring(ctx->output_width) + L":" + std::to_wstring(ctx->output_height);
         }
-        if (ctx->pipe_input && ctx->pipe_ts) {
-            if (!vf.empty()) vf += L",";
-            vf += L"fps=" + std::to_wstring(ctx->fps > 0 ? ctx->fps : 30);
-        }
         if (nvenc_d3d11) {
             if (!vf.empty()) vf += L",";
             vf += L"format=nv12,hwupload,setparams=range=tv:colorspace=smpte170m"
                   L":color_primaries=smpte170m:color_trc=smpte170m";
+        }
+        // fps goes after hwupload: its duplicate frames then reference one uploaded texture. The other way
+        // round, every duplicate is uploaded again, and they arrive in bursts on a static screen.
+        if (ctx->pipe_input && ctx->pipe_ts) {
+            if (!vf.empty()) vf += L",";
+            vf += L"fps=" + std::to_wstring(ctx->fps > 0 ? ctx->fps : 30);
         }
         if (!vf.empty()) ss << L" -vf " << vf;
     }
