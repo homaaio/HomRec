@@ -22,7 +22,10 @@ welcome to changelog :D
 
 - **Default NVENC preset is p2, was p4** (`nvenc_preset`). Same offline test with a gameplay clip at quality 70:
   encoder utilisation 17.5 -> 10.7 % at the same video clock, file 14.22 -> 14.72 MB, SSIM 0.97496 -> 0.97473.
-  Quality 100, hevc_nvenc and av1_nvenc were not measured.
+  At quality 100: 17.8 -> 11.3 %, 23.64 -> 24.30 MB, SSIM 0.97776 -> 0.97755. In HomRec itself (120 s at 1080p60,
+  quality 100, same clip on screen, preset forced by config, one run each): GPU Encode 41.6 -> 29.0 %, file
+  10.2 -> 10.8 MB, CPU and process memory about the same; video clock not recorded. A saved `nvenc_preset=p4`
+  overrides the new default. hevc_nvenc and av1_nvenc were not measured.
 
 ### Added
 
