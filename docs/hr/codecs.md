@@ -67,6 +67,7 @@ A hardware encoder must match your GPU vendor. An encoder for another vendor fai
 |---------|-------|--------------|
 | Quality slider (0-100) | General | Higher means a better picture and a larger file. For `libx264`, `libx265`, NVENC and AMF it is converted to a quantizer value (100 is the best quality, 0 the lowest). For QSV it is converted to a target bitrate that also depends on resolution and FPS. |
 | Encoder preset | Video & Codec | Used by `libx264` and `libx265` only. `ultrafast` uses the least CPU and makes the biggest files; slower presets (`medium`, `slow`, ...) make smaller files and use more CPU. Hardware encoders ignore it. |
+| `nvenc_preset` | [Console or `.hrc`](settings-reference.md#settings-that-exist-only-as-keys) | NVIDIA encoders only: `p1` (least encoder work) to `p7` (most), default `p2`. In one 120 s test per preset (`h264_nvenc`, 1080p60, quality 100, RTX 3050 Ti Laptop), `p2` loaded the encoder about 30% less than `p4` and made a file about 6% larger. |
 | Pixel format | Video & Codec | Leave it at `yuv420p`. `yuv444p` and the 10-bit formats (`yuv420p10le`, `p010le`) are not played by many players, browsers and TVs. |
 | Output format | Video & Codec | MP4 plays everywhere, but an MP4 left unfinished by a crash or power loss may be unusable. MKV survives a crash. "Both" records MKV and then also saves an MP4 copy. |
 | Custom FFmpeg args | Video & Codec | Extra ffmpeg arguments for experts. Leave empty unless you know what you need; arguments written for one codec can break another. |
