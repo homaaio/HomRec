@@ -174,9 +174,12 @@ var
 
 function InitializeUninstall(): Boolean;
 begin
-  KeepUserDataChoice := (MsgBox('Keep your HomRec settings and logs (homrec.hrc, logs\, Assets\)?' + #13#10 +
-    'Choose No to remove them along with the program. Your recordings are never touched either way.',
-    mbConfirmation, MB_YESNO) = IDYES);
+  if UninstallSilent() then
+    KeepUserDataChoice := True
+  else
+    KeepUserDataChoice := (MsgBox('Keep your HomRec settings and logs (homrec.hrc, logs\, Assets\)?' + #13#10 +
+      'Choose No to remove them along with the program. Your recordings are never touched either way.',
+      mbConfirmation, MB_YESNO) = IDYES);
   Result := True;
 end;
 
