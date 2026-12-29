@@ -59,7 +59,7 @@ def main():
 
     version = (args.version or app_version()).removeprefix("v")
     telegram_text = f"v{version}\n\n{RELEASE_URL.format(version)}"
-    messages = {"telegram": telegram_text, "discord": telegram_text + "\n\n@here"}
+    messages = {"telegram": telegram_text, "discord": f"https://{RELEASE_URL.format(version)}\n\nv{version}\n\n@here"}
     targets = [args.only] if args.only else list(messages)
 
     if args.dry_run:
