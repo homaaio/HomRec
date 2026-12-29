@@ -2,14 +2,6 @@
 // The command implementations are in console_commands.cpp, console_hom.cpp and console_system.cpp.
 #include "console_window_internal.h"
 
-extern "C" {
-    void *hr_di_create();
-    void hr_di_destroy(void *handle);
-    void hr_di_refresh(void *handle);
-    int hr_di_count(void *handle);
-    int hr_di_get(void *handle, int index, int *out_x, int *out_y,
-                   int *out_w, int *out_h, float *out_dpi);
-}
 namespace {
 
 // Console output sizing: Print() trims scrollback once the text passes
@@ -17,6 +9,7 @@ namespace {
 // in OnCreate) and is deliberately far above it.
 constexpr int kOutputKeepChars      = 1000000;
 constexpr int kOutputHardLimitChars = 4000000;
+constexpr size_t kInputMaxChars     = 1023;
 
 std::wstring ExtractSettingValue(const std::wstring &raw) {
     size_t i = 0;
@@ -64,7 +57,7 @@ bool CommandNeedsInwid(const std::wstring &cmd, const std::wstring &raw) {
     return false;
 }
 
-enum { IDC_CONSOLE_INPUT = 9001, IDC_CONSOLE_OUTPUT };
+enum { IDC_CONSOLE_OUTPUT = 9002 };
 
 } // namespace
 
@@ -162,17 +155,10 @@ LRESULT ConsoleWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_CLOSE:
             ShowWindow(hwnd, SW_HIDE);
             return 0;
-        case WM_CTLCOLORSTATIC: {
-            HDC hdc = (HDC)wParam;
-            static HBRUSH blackBrush = (HBRUSH)GetStockObject(BLACK_BRUSH);
-            SetBkColor(hdc, RGB(0, 0, 0));
-            // Prompt text is the brightest thing in the window - the part
-            // of a shell prompt you'd normally see colored - everything
-            // else (log output) is plain terminal green.
-            SetTextColor(hdc, (HWND)lParam == prompt_ ? kColPrompt : kColOk);
-            return (LRESULT)blackBrush;
-        }
-        case WM_CTLCOLOREDIT: {
+        case WM_SETFOCUS:
+            if (output_) SetFocus(output_);
+            return 0;
+        case WM_CTLCOLORSTATIC: { // only the plain-EDIT fallback; RichEdit sets its own colors
             HDC hdc = (HDC)wParam;
             static HBRUSH blackBrush = (HBRUSH)GetStockObject(BLACK_BRUSH);
             SetBkColor(hdc, RGB(0, 0, 0));
@@ -192,8 +178,8 @@ LRESULT ConsoleWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             hom_busy_ = false;
             EndProgressLine();
 
-            if (res.restore_failed) {
-                // RestoreHomExe() already printed why.
+            if (hom_cancel_ || res.restore_failed) {
+                // "^C" is already on screen / RestoreHomExe() already printed why.
             } else if (!res.started) {
                 PrintErr(L"hom: couldn't start " + res.hom_path);
             } else if (res.idle_timeout) {
@@ -201,6 +187,7 @@ LRESULT ConsoleWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             } else if (res.code != 0) {
                 PrintWarn(L"hom: exited with code " + std::to_wstring(res.code));
             }
+            ShowPrompt();
             ScrollToBottom();
             return 0;
         }
@@ -237,48 +224,8 @@ void ConsoleWindow::Show(HINSTANCE hInst) {
     EnsureCreated(hInst);
     ShowWindow(hwnd_, SW_SHOW);
     SetForegroundWindow(hwnd_);
-    RefreshPrompt();
-    SetFocus(input_);
-}
-
-void ConsoleWindow::RefreshPrompt() {
-    if (!prompt_) return;
-
-    int w = 1920, h = 1080;
-    void *di = hr_di_create();
-    if (di) {
-        hr_di_refresh(di);
-        int mx = 0, my = 0, mw = 1920, mh = 1080;
-        float dpi = 96.0f;
-        int idx = state_.monitor_id > 0 ? state_.monitor_id - 1 : 0;
-        if (hr_di_get(di, idx, &mx, &my, &mw, &mh, &dpi)) {
-            w = mw; h = mh;
-        }
-        hr_di_destroy(di);
-    }
-    w = (int)(w * state_.scale_factor);
-    h = (int)(h * state_.scale_factor);
-    if (w % 2) w--;
-    if (h % 2) h--;
-
-    wchar_t buf[64];
-    swprintf(buf, 64, L"homrec@%dx%d:%dfps# ", w, h, state_.target_fps);
-    SetWindowTextW(prompt_, buf);
-
-    // The prompt/input split used to assume a fixed 160px-wide prompt (see OnSize()'s old
-    // hardcoded promptW).
-    HDC dc = GetDC(hwnd_);
-    HFONT oldFont = mono_font_ ? (HFONT)SelectObject(dc, mono_font_) : nullptr;
-    SIZE extent{};
-    GetTextExtentPoint32W(dc, buf, (int)wcslen(buf), &extent);
-    if (oldFont) SelectObject(dc, oldFont);
-    ReleaseDC(hwnd_, dc);
-
-    prompt_width_ = std::clamp((int)extent.cx + 12, 120, 320);
-
-    RECT rc{};
-    GetClientRect(hwnd_, &rc);
-    OnSize(rc.right - rc.left, rc.bottom - rc.top);
+    SetFocus(output_);
+    ScrollToBottom();
 }
 
 void ConsoleWindow::OnCreate(HINSTANCE hInst) {
@@ -312,91 +259,23 @@ void ConsoleWindow::OnCreate(HINSTANCE hInst) {
     mono_font_ = monoFont;
     SendMessageW(output_, WM_SETFONT, (WPARAM)monoFont, TRUE);
 
-    // Static "homrec@1920x1080:60fps# " prompt, à la a Unix user@host:path# shell prompt
-    // ending in a root-style "#" - sits immediately left of the input box instead of the input
-    // box just being a bare, unlabeled text field.
-    prompt_ = CreateWindowExW(0, L"STATIC", L"",
-                               WS_CHILD | WS_VISIBLE | SS_LEFT,
-                               8, 416, 160, 24, hwnd_, nullptr, hInst, nullptr);
-    SendMessageW(prompt_, WM_SETFONT, (WPARAM)monoFont, TRUE);
-
-    input_ = CreateWindowExW(0, L"EDIT", L"",
-                              WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                              172, 416, 576, 24, hwnd_, (HMENU)IDC_CONSOLE_INPUT, hInst, nullptr);
-    SendMessageW(input_, WM_SETFONT, (WPARAM)monoFont, TRUE);
-
-    RefreshPrompt();
-
-    // Subclass the input box so Enter runs the command and Up/Down walk
-    // history - done via a simple WNDPROC swap rather than a separate
-    // subclass file, since it's the only control that needs it.
-    SetWindowLongPtrW(input_, GWLP_USERDATA, (LONG_PTR)this);
-    static WNDPROC origInputProc = nullptr;
-    origInputProc = (WNDPROC)GetWindowLongPtrW(input_, GWLP_WNDPROC);
+    output_proc_ = (WNDPROC)GetWindowLongPtrW(output_, GWLP_WNDPROC);
+    SetWindowLongPtrW(output_, GWLP_USERDATA, (LONG_PTR)this);
+    SetWindowLongPtrW(output_, GWLP_WNDPROC, (LONG_PTR)TermProcThunk);
     LoadHistory();
-    SetWindowLongPtrW(input_, GWLP_WNDPROC, (LONG_PTR)(+[](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
-        auto *self = reinterpret_cast<ConsoleWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        if (msg == WM_GETDLGCODE) {
-            return DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_WANTARROWS;
-        }
-        // A single-line EDIT answers the Enter character (WM_CHAR, VK_RETURN) with the Windows "ding".
-        // WM_KEYDOWN above already ran the command, so eat the character unless the cmd-sound setting
-        // (default false, terminal / cfg only) asks for the sound.
-        if (msg == WM_CHAR && (wParam == VK_RETURN || wParam == L'\n') && self && !self->state_.cmd_sound) {
-            return 0;
-        }
-        if (msg == WM_KEYDOWN && self) {
-            if (wParam == VK_RETURN) {
-                wchar_t buf[1024] = {};
-                GetWindowTextW(hwnd, buf, 1024);
-                std::wstring cmd = Trim(buf);
-                if (!cmd.empty()) {
-                    self->RememberCommand(cmd);
-                    wchar_t promptBuf[64] = {};
-                    GetWindowTextW(self->prompt_, promptBuf, 64);
-                    self->Print(std::wstring(promptBuf) + cmd);
-                    self->RunCommand(cmd);
-                }
-                SetWindowTextW(hwnd, L"");
-                return 0;
-            } else if (wParam == VK_UP) {
-                if (!self->history_.empty() && self->history_pos_ > 0) {
-                    self->history_pos_--;
-                    SetWindowTextW(hwnd, self->history_[(size_t)self->history_pos_].c_str());
-                    SendMessageW(hwnd, EM_SETSEL, 0, -1);
-                    SendMessageW(hwnd, EM_SETSEL, (WPARAM)-1, -1);
-                }
-                return 0;
-            } else if (wParam == VK_DOWN) {
-                if (!self->history_.empty() && self->history_pos_ < (int)self->history_.size() - 1) {
-                    self->history_pos_++;
-                    SetWindowTextW(hwnd, self->history_[(size_t)self->history_pos_].c_str());
-                } else {
-                    self->history_pos_ = (int)self->history_.size();
-                    SetWindowTextW(hwnd, L"");
-                }
-                return 0;
-            }
-        }
-        return CallWindowProcW(origInputProc, hwnd, msg, wParam, lParam);
-    }));
+    ShowPrompt();
 }
 
 void ConsoleWindow::OnSize(int w, int h) {
-    if (output_) SetWindowPos(output_, nullptr, 8, 8, w - 16, h - 64, SWP_NOZORDER);
-    int promptW = prompt_ ? prompt_width_ : 0;
-    if (prompt_) SetWindowPos(prompt_, nullptr, 8, h - 40, promptW, 24, SWP_NOZORDER);
-    if (input_) {
-        int inputX = 8 + promptW + 4;
-        int inputW = std::max(40, w - 20 - promptW);
-        SetWindowPos(input_, nullptr, inputX, h - 40, inputW, 24, SWP_NOZORDER);
-    }
+    if (output_) SetWindowPos(output_, nullptr, 8, 8, w - 16, h - 16, SWP_NOZORDER);
 }
 
 void ConsoleWindow::OnCommand(int, int, HWND) {}
 
 void ConsoleWindow::Print(const std::wstring &line, COLORREF color) {
     progress_active_ = false;   // anything printed ends a rewritten progress line
+    const bool redraw_prompt = prompt_visible_;   // output goes above the line being typed
+    HidePrompt();
     int len = GetWindowTextLengthW(output_);
     if (len > kOutputKeepChars) {
         // Scrollback cap: drop the oldest quarter (cut on a line boundary) so
@@ -425,6 +304,7 @@ void ConsoleWindow::Print(const std::wstring &line, COLORREF color) {
     }
     SendMessageW(output_, EM_REPLACESEL, FALSE, (LPARAM)toAppend.c_str());
 
+    if (redraw_prompt) ShowPrompt();
     ScrollToBottom();
 }
 
@@ -453,6 +333,216 @@ void ConsoleWindow::SetProgressLine(const std::wstring &text) {
     }
     SendMessageW(output_, EM_REPLACESEL, FALSE, (LPARAM)text.c_str());
     ScrollToBottom();
+}
+
+// --- terminal input -----------------------------------------------------------
+// The control is read-only: everything on screen is put there by this class, so paste, cut, undo and
+// drag-and-drop can't change the scrollback. The line being typed is kept in line_ and drawn after "$ ".
+// Everything here runs from window messages; there are no timers or polling.
+
+LRESULT CALLBACK ConsoleWindow::TermProcThunk(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto *self = reinterpret_cast<ConsoleWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_GETDLGCODE:
+            return DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_WANTARROWS;
+        case WM_KEYDOWN:
+            if (self->OnTermKey(wParam)) return 0;
+            break;
+        case WM_CHAR: // control characters are handled (or ignored) in OnTermKey()
+            if (wParam >= 0x20 && wParam != 0x7F) self->InsertInput(std::wstring(1, (wchar_t)wParam));
+            return 0;
+        case WM_PASTE:
+            self->Paste();
+            return 0;
+        case WM_RBUTTONUP: // as in a Windows terminal: copy the selection, otherwise paste
+            if (!self->CopySelection()) self->Paste();
+            return 0;
+    }
+    return CallWindowProcW(self->output_proc_, hwnd, msg, wParam, lParam);
+}
+
+bool ConsoleWindow::OnTermKey(WPARAM vk) {
+    const bool ctrl = GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0; // AltGr is Ctrl+Alt
+    const bool shift = GetKeyState(VK_SHIFT) < 0;
+
+    if (ctrl && (vk == 'C' || vk == VK_INSERT)) {
+        if (!CopySelection() && vk == 'C') Interrupt();
+        return true;
+    }
+    if ((ctrl && vk == 'V') || (shift && vk == VK_INSERT)) { Paste(); return true; }
+
+    // Not accepting input, or Shift is selecting text: the read-only control only moves around.
+    if (!prompt_visible_ || (shift && vk != VK_RETURN && vk != VK_BACK)) return false;
+
+    // One character left/right of i, keeping surrogate pairs together.
+    auto left = [&](size_t i) {
+        if (i == 0) return i;
+        return (i >= 2 && IS_LOW_SURROGATE(line_[i - 1])) ? i - 2 : i - 1;
+    };
+    auto right = [&](size_t i) {
+        if (i >= line_.size()) return i;
+        return (i + 1 < line_.size() && IS_HIGH_SURROGATE(line_[i])) ? i + 2 : i + 1;
+    };
+    auto word_left = [&](size_t i) {
+        while (i > 0 && line_[i - 1] == L' ') --i;
+        while (i > 0 && line_[i - 1] != L' ') --i;
+        return i;
+    };
+    auto word_right = [&](size_t i) {
+        while (i < line_.size() && line_[i] != L' ') ++i;
+        while (i < line_.size() && line_[i] == L' ') ++i;
+        return i;
+    };
+
+    switch (vk) {
+        case VK_RETURN: Submit(); return true;
+        case VK_BACK: {
+            const size_t from = ctrl ? word_left(cur_) : left(cur_);
+            line_.erase(from, cur_ - from);
+            cur_ = from;
+            break;
+        }
+        case VK_DELETE: line_.erase(cur_, right(cur_) - cur_); break;
+        case VK_LEFT:   cur_ = ctrl ? word_left(cur_) : left(cur_); break;
+        case VK_RIGHT:  cur_ = ctrl ? word_right(cur_) : right(cur_); break;
+        case VK_HOME:   if (ctrl) return false; cur_ = 0; break;
+        case VK_END:    if (ctrl) return false; cur_ = line_.size(); break;
+        case VK_UP:     if (ctrl) return false; HistoryStep(-1); return true;
+        case VK_DOWN:   if (ctrl) return false; HistoryStep(+1); return true;
+        case 'U':       if (!ctrl) return false; line_.erase(0, cur_); cur_ = 0; break;
+        case 'L':       // clear the screen, keep the line being typed
+            if (!ctrl) return false;
+            SetWindowTextW(output_, L"");
+            prompt_visible_ = false;
+            ShowPrompt();
+            return true;
+        default: return false;
+    }
+    RenderInput();
+    return true;
+}
+
+LONG ConsoleWindow::EndPos() {
+    // Asked from the control: RichEdit counts a line break as one character, GetWindowTextLength as two.
+    DWORD a = 0, b = 0;
+    SendMessageW(output_, EM_SETSEL, 0x7FFFFFFF, 0x7FFFFFFF);
+    SendMessageW(output_, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+    return (LONG)a;
+}
+
+void ConsoleWindow::ReplaceRange(LONG from, LONG to, const std::wstring &text, COLORREF color) {
+    SendMessageW(output_, EM_SETSEL, (WPARAM)from, (LPARAM)to);
+    if (rich_edit_) {
+        CHARFORMAT2W cf{};
+        cf.cbSize = sizeof(cf);
+        cf.dwMask = CFM_COLOR;
+        cf.crTextColor = color;
+        SendMessageW(output_, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    }
+    SendMessageW(output_, EM_REPLACESEL, FALSE, (LPARAM)text.c_str());
+}
+
+void ConsoleWindow::ShowPrompt() {
+    if (!output_ || prompt_visible_ || exec_depth_ > 0 || hom_busy_.load()) return;
+    progress_active_ = false;
+    prompt_pos_ = EndPos();
+    ReplaceRange(prompt_pos_, prompt_pos_, prompt_pos_ > 0 ? L"\r\n$ " : L"$ ", kColPrompt);
+    input_pos_ = EndPos();
+    prompt_visible_ = true;
+    RenderInput();
+}
+
+void ConsoleWindow::HidePrompt() {
+    if (!prompt_visible_) return;
+    ReplaceRange(prompt_pos_, EndPos(), L"", kColText);
+    prompt_visible_ = false;
+}
+
+void ConsoleWindow::RenderInput() {
+    ReplaceRange(input_pos_, EndPos(), line_, kColText);
+    ScrollToBottom();
+    const LONG caret = input_pos_ + (LONG)cur_;
+    SendMessageW(output_, EM_SETSEL, (WPARAM)caret, (LPARAM)caret);
+}
+
+void ConsoleWindow::InsertInput(const std::wstring &text) {
+    if (!prompt_visible_ || line_.size() >= kInputMaxChars) return;
+    const std::wstring add = text.substr(0, kInputMaxChars - line_.size());
+    line_.insert(cur_, add);
+    cur_ += add.size();
+    // Half of a surrogate pair is drawn together with its other half.
+    if (!add.empty() && !IS_HIGH_SURROGATE(add.back())) RenderInput();
+}
+
+void ConsoleWindow::Paste() {
+    if (!prompt_visible_ || !OpenClipboard(hwnd_)) return;
+    if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+        if (const wchar_t *p = static_cast<const wchar_t *>(GlobalLock(data))) {
+            std::wstring s(p, wcscspn(p, L"\r\n")); // first line only, so pasting never runs anything
+            std::replace(s.begin(), s.end(), L'\t', L' ');
+            InsertInput(s);
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+}
+
+bool ConsoleWindow::CopySelection() {
+    DWORD a = 0, b = 0;
+    SendMessageW(output_, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+    if (a == b) return false;
+    SendMessageW(output_, WM_COPY, 0, 0);
+    // Drop the selection, so that the next Ctrl+C interrupts.
+    const LONG caret = prompt_visible_ ? input_pos_ + (LONG)cur_ : EndPos();
+    SendMessageW(output_, EM_SETSEL, (WPARAM)caret, (LPARAM)caret);
+    return true;
+}
+
+void ConsoleWindow::HistoryStep(int dir) {
+    const int n = (int)history_.size();
+    const int pos = std::clamp(history_pos_ + dir, 0, n);
+    if (pos == history_pos_) return;
+    if (history_pos_ == n) history_draft_ = line_;
+    history_pos_ = pos;
+    line_ = pos == n ? history_draft_ : history_[(size_t)pos];
+    cur_ = line_.size();
+    RenderInput();
+}
+
+void ConsoleWindow::Submit() {
+    const std::wstring cmd = Trim(line_);
+    prompt_visible_ = false;            // "$ <line>" stays in the scrollback as typed
+    line_.clear();
+    cur_ = 0;
+    history_pos_ = (int)history_.size();
+    if (state_.cmd_sound) MessageBeep(MB_OK);
+    if (cmd.empty()) { ShowPrompt(); return; }
+    RememberCommand(cmd);
+    RunSingleCommand(cmd, /*confirmed=*/false);
+    // Keys pressed while the command held the UI thread are dropped, not typed afterwards.
+    MSG msg;
+    while (PeekMessageW(&msg, output_, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) {}
+}
+
+void ConsoleWindow::Interrupt() {
+    if (hom_busy_.load()) {
+        if (!hom_cancel_.exchange(true)) Print(L"^C");   // kWmHomDone brings the prompt back
+    } else if (prompt_visible_) {
+        const LONG end = EndPos();
+        ReplaceRange(end, end, L"^C", kColText);
+        prompt_visible_ = false;
+        line_.clear();
+        cur_ = 0;
+        history_pos_ = (int)history_.size();
+        ShowPrompt();
+    }
+}
+
+void ConsoleWindow::RunSingleCommand(const std::wstring &raw, bool confirmed) {
+    ++exec_depth_;
+    RunCommand(raw, confirmed);
+    --exec_depth_;
+    ShowPrompt();
 }
 
 // --- command history ----------------------------------------------------------
@@ -726,6 +816,7 @@ int ConsoleWindow::RunCfgFile(const std::wstring &name) {
     }
 
     int ran = 0;
+    ++exec_depth_;
     std::wistringstream stream(text);
     std::wstring line;
     while (std::getline(stream, line)) {
@@ -743,5 +834,7 @@ int ConsoleWindow::RunCfgFile(const std::wstring &name) {
 
     PrintInfo(L"cfg/" + name + L".cfg: ran " + std::to_wstring(ran) +
               (ran == 1 ? L" command." : L" commands."));
+    --exec_depth_;
+    ShowPrompt();
     return ran;
 }

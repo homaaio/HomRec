@@ -241,6 +241,7 @@ void ConsoleWindow::DrainHomLines() {
     for (const HomLine &l : lines) {
         switch (l.kind) {
             case kHomProgress: {
+                if (hom_cancel_) break;   // no more progress bars after "^C"
                 // "@progress <pct> <received> <total> <eta_sec>" (pct/eta -1 = unknown)
                 std::wistringstream is(l.text.substr(9));
                 int pct = -1, eta = -1;
@@ -309,6 +310,7 @@ void ConsoleWindow::CmdHom(const std::wstring &raw) {
     if (state_.console_hom_log && !restore_only)
         PrintInfo(L"hom: running " + (args.empty() ? std::wstring(L"hom") : L"hom " + args) + L"...");
 
+    HidePrompt(); // no input until kWmHomDone
     hom_busy_ = true;
     hom_cancel_ = false;
     HWND self_hwnd = hwnd_;

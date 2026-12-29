@@ -20,6 +20,9 @@ welcome to changelog :D
 
 ### Changed
 
+- **The developer console works as a terminal:** one text surface with a `$ ` prompt.
+  No input while a command is running, Ctrl+C stops a running `hom` command or drops the typed
+  line, Ctrl+L clears the screen, Ctrl+U deletes to the start of the line, right click copies or pastes.
 - **Default NVENC preset is p2, was p4** (`nvenc_preset`). Same offline test with a gameplay clip at quality 70:
   encoder utilisation 17.5 -> 10.7 % at the same video clock, file 14.22 -> 14.72 MB, SSIM 0.97496 -> 0.97473.
   At quality 100: 17.8 -> 11.3 %, 23.64 -> 24.30 MB, SSIM 0.97776 -> 0.97755. In HomRec itself (120 s at 1080p60,
@@ -40,8 +43,7 @@ welcome to changelog :D
   capture thread keeps receiving and discarding frames (`hr_dx_activity_drain`) so the screen waking up is noticed.
   The old probe thread and `hr_dx_activity_start/stop/diag` are removed. The log line now shows how many frames were
   counted and how many came without change rectangles. Window capture (Windows.Graphics.Capture) and full-GPU
-  (ddagrab) capture are still not supported, as before. Not built and not run: written without a Windows build
-  environment (no MinGW here), so it needs a compile and a test on a real PC.
+  (ddagrab) capture are still not supported, as before.
 
 [Version 3.1.6] - 2026-12-20
 

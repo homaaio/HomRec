@@ -1,5 +1,5 @@
-// console_window.h - The HomRec developer console: a scrollable output log + input line with
-// command history (Up/Down arrows), plus a small built-in command set.
+// console_window.h - The HomRec developer console: a terminal (one text surface, "$ " prompt at the
+// end of the output) with command history (Up/Down arrows), plus a small built-in command set.
 // Bare command names only (Linux-shell style) - "rm", not "$rm" or "!rm".
 #pragma once
 
@@ -35,9 +35,7 @@ public:
     // command a plugin (e.g.
     int RunCfgFile(const std::wstring &name);
 
-    void RunSingleCommand(const std::wstring &raw, bool confirmed = true) {
-        RunCommand(raw, confirmed);
-    }
+    void RunSingleCommand(const std::wstring &raw, bool confirmed = true);
 
 private:
     static LRESULT CALLBACK WindowProcThunk(HWND, UINT, WPARAM, LPARAM);
@@ -46,10 +44,20 @@ private:
     void OnCreate(HINSTANCE hInst);
     void OnCommand(int id, int notifyCode, HWND ctrl);
     void OnSize(int w, int h);
-    // Rebuilds the "1920x1080@60fps # " prompt label from the currently selected monitor +
-    // resolution scale + target fps, so it stays accurate if those were changed in Settings
-    // since the console was last opened.
-    void RefreshPrompt();
+    // --- terminal input: see "terminal input" in console_window.cpp ---
+    static LRESULT CALLBACK TermProcThunk(HWND, UINT, WPARAM, LPARAM);
+    bool OnTermKey(WPARAM vk);      // true = handled, false = let the control navigate/scroll
+    LONG EndPos();
+    void ReplaceRange(LONG from, LONG to, const std::wstring &text, COLORREF color);
+    void ShowPrompt();              // no-op while a command is running
+    void HidePrompt();
+    void RenderInput();
+    void InsertInput(const std::wstring &text);
+    void Paste();
+    bool CopySelection();
+    void HistoryStep(int dir);
+    void Submit();
+    void Interrupt();               // Ctrl+C
 
     // Parses and dispatches one line as a command, same as if it were typed directly at the
     // prompt.
@@ -160,17 +168,19 @@ private:
     LuaPluginEngine *plugins_;
 
     HWND hwnd_ = nullptr;
-    HWND output_ = nullptr;
-    HWND input_ = nullptr;
-    HWND prompt_ = nullptr;
+    HWND output_ = nullptr;         // the terminal: scrollback, prompt and the line being typed
+    WNDPROC output_proc_ = nullptr;
+    std::wstring line_;             // text typed after "$ "
+    std::wstring history_draft_;    // line_ as it was before Up was pressed
+    size_t cur_ = 0;                // cursor position in line_
+    LONG prompt_pos_ = 0;           // where the prompt (with its line break) starts in output_
+    LONG input_pos_ = 0;            // where line_ starts in output_
+    bool prompt_visible_ = false;   // false = not accepting input
+    int exec_depth_ = 0;            // > 0 while a command is being dispatched
     HFONT mono_font_ = nullptr;
     // True once output_ was successfully created as a RichEdit control (Msftedit.dll loaded
     // OK).
     bool rich_edit_ = false;
-    // Actual pixel width the prompt text needs (recomputed by RefreshPrompt() from the real
-    // string, e.g.
-    int prompt_width_ = 160;
-
     std::vector<std::wstring> history_;
     int history_pos_ = -1;
     std::unordered_map<std::wstring, std::wstring> aliases_;

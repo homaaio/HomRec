@@ -39,6 +39,8 @@ void ConsoleWindow::CmdEcho(const std::wstring &raw) {
 
 void ConsoleWindow::CmdClear(const std::wstring &) {
     SetWindowTextW(output_, L"");
+    prompt_visible_ = false;
+    progress_active_ = false;
 }
 
 void ConsoleWindow::CmdEnv(const std::wstring &raw) {
