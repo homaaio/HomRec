@@ -71,7 +71,7 @@ Built from FFmpeg **8.0.1** with `--disable-everything` plus only the parts belo
   (s16/s24/f32) - what HomRec records and what its audio tools write.
 - **Containers:** MP4/MOV (fragmented too), Matroska/WebM, NUT, MPEG-TS, `segment` (Instant Replay),
   WAV, MP3, Ogg/FLAC/ADTS, `concat`, `image2`, `null`.
-- **Inputs/devices:** `dshow` (webcam, `-list_devices`), `lavfi` (`-f lavfi -i nullsrc`, the GPU/codec
+- **Inputs/devices:** `gdigrab`, `dshow` (webcam, `-list_devices`), `lavfi` (`-f lavfi -i nullsrc`, the GPU/codec
   probes), `rawvideo`, NUT, raw PCM for the audio pipe (`-f s16le` - the FFmpeg 8 configure name is
   `pcm_s16le`). The CLI's own `wrapped_avframe` encoder/decoder is included, which the `lavfi` sources
   and a bare `-f null -` need.
@@ -82,6 +82,8 @@ Built from FFmpeg **8.0.1** with `--disable-everything` plus only the parts belo
   `av1_metadata`, `aac_adtstoasc`, `h264_mp4toannexb`, `hevc_mp4toannexb`, `extract_extradata`.
 - **Hardware:** D3D11VA/DXVA2/D3D12VA decoding for H.264, HEVC, AV1, VP9, MPEG-2, VC-1 and WMV3 (FFmpeg 8
   names them per codec, e.g. `h264_d3d11va`); `-ffnvcodec`/`-nvenc`, `-amf`, `-libvpl`.
+
+The script also enables extra decoders, containers and filters for custom args and imported files.
 
 Left out on purpose: `ffplay`, `ffprobe`, documentation, networking protocols (HTTP/RTMP/SRT/...),
 DVD/Blu-ray, subtitles and font shaping, AVISynth, SDL, OpenCL/Vulkan/libplacebo/shaderc, Whisper,

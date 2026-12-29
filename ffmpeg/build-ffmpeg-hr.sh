@@ -93,6 +93,38 @@ if [ ! -f "$SRC/configure" ]; then
   tar -xJf "$tarball" -C "$WORK"
 fi
 
+# ---------------------------------------------------------------- components
+# Used by HomRec, plus extras for custom ffmpeg args, plugins and imported files.
+ENCODERS="libx264 libx265 mpeg4 h264_nvenc hevc_nvenc av1_nvenc h264_amf hevc_amf av1_amf
+  h264_qsv hevc_qsv av1_qsv mjpeg png bmp gif apng rawvideo wrapped_avframe
+  aac libmp3lame libopus libvorbis flac alac ac3 eac3 pcm_s16le pcm_s24le pcm_s32le pcm_f32le"
+DECODERS="h264 hevc av1 libdav1d vp8 vp9 mpeg4 mpeg2video vc1 wmv3 prores theora mjpeg png apng
+  bmp gif webp rawvideo wrapped_avframe
+  aac aac_latm mp3 mp3float mp2 flac vorbis opus alac ac3 eac3 wmav1 wmav2 wmapro wmalossless
+  amrnb amrwb pcm_u8 pcm_s16le pcm_s16be pcm_s24le pcm_s32le pcm_f32le pcm_f64le pcm_alaw
+  pcm_mulaw adpcm_ms adpcm_ima_wav"
+HWACCELS=""
+for c in h264 hevc av1 vp9 mpeg2 vc1 wmv3; do
+  HWACCELS="$HWACCELS ${c}_d3d11va ${c}_d3d11va2 ${c}_dxva2 ${c}_d3d12va"
+done
+MUXERS="mp4 mov ipod matroska matroska_audio webm nut mpegts segment wav mp3 flac ogg opus adts ac3
+  avi flv gif apng image2 image2pipe rawvideo null pcm_s16le"
+DEMUXERS="mov matroska mpegts mpegps nut rawvideo pcm_s16le pcm_s24le pcm_s32le pcm_f32le concat
+  mp3 wav w64 aiff flac ogg aac asf amr avi flv gif apng image2 image2pipe image_png_pipe
+  image_jpeg_pipe image_bmp_pipe image_webp_pipe h264 hevc ac3 eac3"
+PARSERS="h264 hevc av1 vp8 vp9 mpeg4video mpegvideo vc1 mjpeg png gif bmp webp aac aac_latm
+  mpegaudio ac3 flac vorbis opus"
+BSFS="setts h264_metadata hevc_metadata av1_metadata aac_adtstoasc h264_mp4toannexb
+  hevc_mp4toannexb extract_extradata dump_extradata vp9_superframe vp9_superframe_split"
+PROTOCOLS="file pipe concat fd"
+INDEVS="dshow lavfi gdigrab"
+FILTERS="ddagrab hwdownload hwmap hwupload hwupload_cuda scale scale_qsv vpp_qsv overlay format
+  aformat fps setpts asetpts setparams setsar setdar crop pad split asplit concat trim atrim select
+  aselect fade afade hflip vflip transpose rotate drawbox eq unsharp hqdn3d yadif thumbnail tile
+  palettegen paletteuse color nullsrc testsrc testsrc2 anullsrc sine null anull volume adelay amix
+  amerge aresample atempo apad pan loudnorm highpass lowpass"
+csv() { local IFS=,; printf '%s' "$*"; }
+
 # ---------------------------------------------------------------- configure
 CONFIGURE=(
   --prefix="$WORK/out"
@@ -125,13 +157,9 @@ CONFIGURE=(
   --disable-ffplay
   --disable-ffprobe
 
-  # A few things that have nothing to do with recording: HomRec only ever reads
-  # and writes local files and pipes, so every network protocol (http, rtmp,
-  # udp, srt, rist, ...) is dead weight, and nothing here builds an ASCII-art
-  # video (caca). Nothing else is removed - every codec, filter, muxer and
-  # demuxer stays, so custom ffmpeg args and imports keep working.
+  # HomRec only reads and writes local files and pipes.
   --disable-network
-  --disable-muxer=caca
+  --disable-everything
 
   # External libraries (GPL: x264/x265; the rest are permissive).
   --enable-gpl
@@ -153,9 +181,17 @@ CONFIGURE=(
   --enable-amf
   --enable-libvpl
 
-  # A normal build: all native components stay enabled. Do not add
-  # --disable-everything here unless every single component HomRec (and the
-  # user's custom ffmpeg args) can ever need is listed and tested.
+  # Components: the lists above.
+  --enable-encoder="$(csv $ENCODERS)"
+  --enable-decoder="$(csv $DECODERS)"
+  --enable-hwaccel="$(csv $HWACCELS)"
+  --enable-muxer="$(csv $MUXERS)"
+  --enable-demuxer="$(csv $DEMUXERS)"
+  --enable-parser="$(csv $PARSERS)"
+  --enable-bsf="$(csv $BSFS)"
+  --enable-protocol="$(csv $PROTOCOLS)"
+  --enable-indev="$(csv $INDEVS)"
+  --enable-filter="$(csv $FILTERS)"
 )
 
 say "== configure"
@@ -166,8 +202,8 @@ cd "$SRC"
 # A typo or a renamed component does not fail configure - it is silently dropped
 # and the build succeeds with a missing piece (this is how `-f s16le` once went
 # missing after FFmpeg renamed it to pcm_s16le). Check the components HomRec
-# actually calls against the generated config_components.h.
-say "== verify the components HomRec uses"
+# listed above against the generated config_components.h.
+say "== verify the requested components"
 missing=0
 check() { # kind name
   local kind=$1 name=$2
@@ -179,53 +215,16 @@ check() { # kind name
     missing=1
   fi
 }
-check indev   dshow
-check indev   lavfi
-check demuxer nut
-check demuxer rawvideo
-check demuxer pcm_s16le
-check demuxer matroska
-check demuxer mov
-check demuxer mpegts
-check demuxer concat
-check demuxer mp3
-check demuxer wav
-check muxer   mp4
-check muxer   matroska
-check muxer   mpegts
-check muxer   segment
-check muxer   nut
-check muxer   mp3
-check muxer   wav
-check muxer   null
-check encoder libx264
-check encoder libx265
-check encoder h264_nvenc
-check encoder hevc_nvenc
-check encoder h264_amf
-check encoder hevc_amf
-check encoder h264_qsv
-check encoder hevc_qsv
-check encoder aac
-check encoder libmp3lame
-check encoder pcm_s16le
-check encoder wrapped_avframe
-check decoder rawvideo
-check decoder wrapped_avframe
-check filter  ddagrab
-check filter  hwdownload
-check filter  hwmap
-check filter  overlay
-check filter  scale
-check filter  fps
-check filter  setpts
-check filter  format
-check filter  aresample
-check filter  apad
-check bsf     setts
-check bsf     h264_metadata
-check bsf     hevc_metadata
-check bsf     av1_metadata
+for n in $ENCODERS; do check encoder "$n"; done
+for n in $DECODERS; do check decoder "$n"; done
+for n in $HWACCELS; do check hwaccel "$n"; done
+for n in $MUXERS; do check muxer "$n"; done
+for n in $DEMUXERS; do check demuxer "$n"; done
+for n in $PARSERS; do check parser "$n"; done
+for n in $BSFS; do check bsf "$n"; done
+for n in $PROTOCOLS; do check protocol "$n"; done
+for n in $INDEVS; do check indev "$n"; done
+for n in $FILTERS; do check filter "$n"; done
 [ "$missing" -eq 0 ] || die "components above are missing from the build (renamed in this FFmpeg version? see config_components.h)"
 say "   all checked components are enabled"
 
