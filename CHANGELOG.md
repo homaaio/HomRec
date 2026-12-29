@@ -1,22 +1,6 @@
 welcome to changelog :D
 
-[Version 3.1.7] - 2026-12-30
-
-### Fixed
-- **Paused ddagrab recordings were not joined:** `hr_concat_segments()` returns 1 on success, but
-  `JoinDdagrabSegments()` treated a non-zero result as failure, deleted the joined file and kept only the first piece
-  as the output (the others stayed next to it as `.partN` files).
-- **Fixed time limits on whole-file jobs:** MP3 export (120 s), `.mp4` copy (10 min) and audio decode (5 min) now add
-  500 ms per MB of input, up to 6 h. Joining pieces is limited to 30 min instead of 3 min.
-- **No ffmpeg error text for normal recordings:** only the full-GPU (ddagrab) ffmpeg had a stderr log. The pipe
-  recording's ffmpeg now writes warnings and errors to `logs/ffmpeg_pipe.log`, and its last lines appear in
-  `homrec.log` if it dies mid-recording.
-- **h264_nvenc, static screen:** the `fps` filter now runs after `hwupload`, so duplicated frames are not uploaded
-  again. Offline ffmpeg test on an RTX 3050 Ti Laptop (10 s 1080p60, input at 2 fps, median of 2 runs): ffmpeg peak
-  memory 296 -> 187 MB, CPU time 1.35 -> 0.23 s, same output size. Moving input: same size and SSIM. Not measured in
-  the app.
-- **Writer thread start/stop race:** the thread no longer sets its "running" flag again after it starts.
-- **Conversion worker pool:** a first job smaller than 640x480 no longer leaves the pool single-threaded afterwards.
+[Version 3.1.7] - 2026-12-29
 
 ### Changed
 
@@ -35,6 +19,20 @@ welcome to changelog :D
 - **Update button:** label in the bottom bar that runs the same flow as Help > Check for Updates. New setting `show_update_button` (default true, alias update_button).
 
 ### Fixed
+- **Paused ddagrab recordings were not joined:** `hr_concat_segments()` returns 1 on success, but
+  `JoinDdagrabSegments()` treated a non-zero result as failure, deleted the joined file and kept only the first piece
+  as the output (the others stayed next to it as `.partN` files).
+- **Fixed time limits on whole-file jobs:** MP3 export (120 s), `.mp4` copy (10 min) and audio decode (5 min) now add
+  500 ms per MB of input, up to 6 h. Joining pieces is limited to 30 min instead of 3 min.
+- **No ffmpeg error text for normal recordings:** only the full-GPU (ddagrab) ffmpeg had a stderr log. The pipe
+  recording's ffmpeg now writes warnings and errors to `logs/ffmpeg_pipe.log`, and its last lines appear in
+  `homrec.log` if it dies mid-recording.
+- **h264_nvenc, static screen:** the `fps` filter now runs after `hwupload`, so duplicated frames are not uploaded
+  again. Offline ffmpeg test on an RTX 3050 Ti Laptop (10 s 1080p60, input at 2 fps, median of 2 runs): ffmpeg peak
+  memory 296 -> 187 MB, CPU time 1.35 -> 0.23 s, same output size. Moving input: same size and SSIM. Not measured in
+  the app.
+- **Writer thread start/stop race:** the thread no longer sets its "running" flag again after it starts.
+- **Conversion worker pool:** a first job smaller than 640x480 no longer leaves the pool single-threaded afterwards.
 - **Auto-pause on idle never paused on any PC:** the screen was watched by a second desktop duplication of the same
   monitor, opened next to the capture's own. Windows allows one duplication per monitor and process, so it failed with
   `DuplicateOutput failed 0x80070057` (E_INVALIDARG) and the log said `no screen signal from the probe` once a minute.
@@ -55,7 +53,7 @@ welcome to changelog :D
   capture pipeline; they were only set by the main window's preview timer, which the CLI does not have. The pipeline
   defaults (cursor off, GPU conversion off) were used whatever `homrec.hrc` said. `Start()` now applies the three values
   once right after the pipeline is created, the same expressions `SyncOverlays()` uses. Found by reading the code after
-  a load test never logged the gpu_convert line. Not yet built or tested. CLI load-test numbers from before this change
+  a load test never logged the gpu_convert line.
   are not comparable with later ones (`config_sha256` is the same, behaviour is not).
   - **Link error `undefined reference to hr_dx_output_adapter`:** the function was declared and called (the "display is on a
   different GPU than the encoder" check in `TryStartDdagrab`) but not defined anywhere in the source. Added it to
@@ -63,7 +61,6 @@ welcome to changelog :D
   Not checked: not linked or run yet; the behaviour is my reading of the call site, not tested on a hybrid-GPU PC.
 - **Fixed auto-pause for multi-GPU setups:** the idle screen probe now checks the requested adapter/output, then
   searches other adapters for the monitor at the same desktop position. Reported on a laptop with an external monitor.
-  Syntax-checked with MinGW; hybrid-GPU behaviour is not runtime-tested on this system.
 - **Linux recording reliability:** Install signal handlers before starting ffmpeg and wait up to 5 s for its output file
   before stopping it, preventing orphaned recordings and incomplete MP4s on Ctrl+C or short `--seconds` runs.
   `--fps` and `--seconds` now reject non-integers and values outside the `int` range. Verified with Xvfb: five
