@@ -524,7 +524,7 @@ HR_EXPORT int hr_merge_av_ex(const wchar_t* ffpath,
     bool mp4_in_pass = !tmp_mp4.empty();
     {
         std::wstring cmd = inputs + output_part(tmp, false, stretch);
-        if (mp4_in_pass) cmd += output_part(tmp_mp4, false, stretch);
+        if (mp4_in_pass) cmd += output_part(tmp_mp4, true, stretch);
         run_cmd_ex(cmd, (DWORD)((mp4_in_pass ? timeout_sec * 2.0 : timeout_sec) * 1000.0), &rr);
     }
     // A problem with the extra .mp4 output must never cost the .mkv its audio: redo the merge without it
@@ -652,7 +652,7 @@ HR_EXPORT int hr_remux_copy(const wchar_t* ffpath, const wchar_t* in_path, const
     std::wstring cmd =
         L"\"" + std::wstring(ffpath) + L"\""
         L" -i \"" + std::wstring(in_path) + L"\""
-        L" -map 0 -c copy -y"
+        L" -map 0 -c copy -movflags +faststart -y"
         L" \"" + tmp + L"\"";
 
     RunResult rr;
