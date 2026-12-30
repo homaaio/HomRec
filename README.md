@@ -289,7 +289,7 @@ Hom/           only a notice that hom moved (old hom.exe self-update bridge, see
 tools/         homrec_build.py, homrec_check.py, hrl_tool.py
 installer/     Inno Setup script and notes
 cfg/           example console startup scripts
-docs/          project website and command reference
+docs/          project website (see docs/website.md) and command reference
 scripts/tests/ unit tests
 scripts/linux/ Linux build / test helpers
 cmake/         CMake include for the Linux build
@@ -312,7 +312,7 @@ On Linux `scripts/linux/test.sh` builds and runs all five suites (with AddressSa
 
 `python tools/homrec_build.py` builds the release archives into `dist\` and can optionally build the installer; the version is read from `src/ui/version.h` (`HR_APP_VERSION`), the single place to bump on release.
 
-Pushing a version tag (for example `v2.4.0`) runs `.github/workflows/release.yml`, which creates the GitHub Release with notes taken from the matching `CHANGELOG.txt` section. It does not build binaries - attach the Setup exe to the release yourself, since in-app update checks look for a release asset ending in `.exe`.
+Pushing a version tag (for example `v2.4.0`) runs `.github/workflows/release.yml`, which creates the GitHub Release with notes taken from the matching `CHANGELOG.md` section. It does not build binaries - attach the Setup exe to the release yourself, since in-app update checks look for a release asset ending in `.exe`.
 
 ## Contributing
 
