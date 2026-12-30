@@ -9,7 +9,9 @@
  * Results are cached in localStorage for 10 minutes so the unauthenticated GitHub API
  * limit (60 requests/hour per IP) is never a problem.
  *
- * Extra (non-GitHub) mirrors can't be discovered automatically; add them to MIRRORS below.
+ * Mirrors need no commits: add lines like this to the description of a GitHub release
+ *     mirror: <asset file name> <https url>
+ * or run the "Add mirror link" workflow, which does it for you. See docs/website.md.
  */
 (function () {
     "use strict";
@@ -17,11 +19,32 @@
     var REPO = "homaaio/HomRec";
     var API_URL = "https://api.github.com/repos/" + REPO + "/releases?per_page=100";
     var RELEASES_PAGE = "https://github.com/" + REPO + "/releases";
-    var CACHE_KEY = "homrec_releases_v1";
+    var CACHE_KEY = "homrec_releases_v2";
     var CACHE_TTL_MS = 10 * 60 * 1000;
 
-    // Manual mirrors: { "<tag>": { "<asset file name>": [ ["label", "https://..."] ] } }
-    var MIRRORS = {
+    // Service files that are attached to releases but are not offered as downloads.
+    var HIDDEN_ASSETS = /^sha256sums(\.txt)?$/i;
+
+    // Allowed mirror hosts and their link labels.
+    // Keep in step with .github/workflows/add-mirror.yml.
+    var MIRROR_HOSTS = {
+        "drive.google.com": "google-drive",
+        "mega.nz": "mega",
+        "www.mediafire.com": "mediafire",
+        "disk.yandex.ru": "yandex-disk",
+        "disk.yandex.com": "yandex-disk",
+        "yadi.sk": "yandex-disk",
+        "cloud.mail.ru": "mail-cloud",
+        "www.dropbox.com": "dropbox",
+        "1drv.ms": "onedrive",
+        "sourceforge.net": "sourceforge",
+        "pixeldrain.com": "pixeldrain",
+        "gitflic.ru": "gitflic"
+    };
+
+    // Mirrors of old releases. Do not add new ones here: put them in the release description.
+    // { "<tag>": { "<asset file name>": [ ["label", "https://..."] ] } }
+    var LEGACY_MIRRORS = {
         "v2.0": {
             "HomRec-2.0-win64.zip": [
                 ["google-drive", "https://drive.google.com/file/d/1SwhsZrVgYfBkjeZY4fM4P4B5eizT3Di9/view?usp=sharing"]
@@ -39,6 +62,24 @@
             ]
         }
     };
+
+    function hostOf(url) {
+        var m = /^https:\/\/([^\/?#]+)(?:[\/?#]|$)/.exec(url);
+        return m ? m[1].toLowerCase() : "";
+    }
+
+    // Reads "mirror: <file> <url>" lines (plain, list items or HTML comments)
+    // from a release description. Returns { "<file>": [ ["label", url] ] }.
+    function parseMirrors(body) {
+        var found = Object.create(null);
+        var re = /^[ \t]*(?:<!--[ \t]*)?(?:[-*][ \t]+)?mirror:[ \t]*(\S+)[ \t]+<?(https:\/\/[^\s<>]+)/gim;
+        var m;
+        while ((m = re.exec(body || ""))) {
+            var label = MIRROR_HOSTS[hostOf(m[2])];
+            if (label) (found[m[1]] = found[m[1]] || []).push([label, m[2]]);
+        }
+        return found;
+    }
 
     function cacheRead(allowStale) {
         try {
@@ -78,6 +119,7 @@
                         url: String(rel.html_url || ""),
                         date: String(rel.published_at || rel.created_at || ""),
                         prerelease: !!rel.prerelease,
+                        mirrors: parseMirrors(rel.body),
                         assets: (rel.assets || []).map(function (a) {
                             return {
                                 name: String(a.name || ""),
@@ -97,9 +139,9 @@
             });
     }
 
-    // Only ever link to github.com / known https hosts - never trust API strings blindly.
+    // Only ever link to github.com - never trust API strings blindly.
     function safeUrl(u) {
-        return /^https:\/\/(github\.com|drive\.google\.com)\//.test(u) ? u : "";
+        return /^https:\/\/github\.com\//.test(u) ? u : "";
     }
 
     function versionOf(tag) {
@@ -155,7 +197,8 @@
             var links = [];
             var dl = safeUrl(asset.url);
             if (dl) links.push(["[github]", dl]);
-            var extra = (MIRRORS[rel.tag] || {})[asset.name] || [];
+            var extra = ((LEGACY_MIRRORS[rel.tag] || {})[asset.name] || [])
+                .concat((rel.mirrors || {})[asset.name] || []);
             extra.forEach(function (m) { links.push(["[" + m[0] + "]", m[1]]); });
             appendLinks(linksCell, links);
         } else {
@@ -181,7 +224,7 @@
             return;
         }
         releases.forEach(function (rel) {
-            var assets = rel.assets.filter(function (a) { return safeUrl(a.url); });
+            var assets = rel.assets.filter(function (a) { return safeUrl(a.url) && !HIDDEN_ASSETS.test(a.name); });
             if (!assets.length) {
                 body.appendChild(row(rel, null, true));
                 return;
