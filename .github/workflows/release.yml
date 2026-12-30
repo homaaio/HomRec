@@ -7,7 +7,7 @@ name: Release
 # It does NOT fire on a local "git tag" alone - the tag has to be pushed to
 # GitHub for Actions to see it. It does not build hr.exe (see the "assets"
 # comment near the bottom for how to wire that in later); it just turns the
-# pushed tag into a GitHub Release with notes pulled from CHANGELOG.txt.
+# pushed tag into a GitHub Release with notes pulled from CHANGELOG.md.
 
 on:
   push:
@@ -55,7 +55,7 @@ jobs:
           fi
           exit $FAIL
 
-      - name: Extract this version's notes from CHANGELOG.txt
+      - name: Extract this version's notes from CHANGELOG.md
         id: notes
         shell: bash
         run: |
@@ -65,9 +65,9 @@ jobs:
           RAW_TAG="${GITHUB_REF_NAME}"
           VERSION="${RAW_TAG#v}"
 
-          echo "Looking for a CHANGELOG.txt section matching version: $VERSION"
+          echo "Looking for a CHANGELOG.md section matching version: $VERSION"
 
-          if [ -f CHANGELOG.txt ]; then
+          if [ -f CHANGELOG.md ]; then
             # Pull everything from the "[Version X.Y ...]" line that matches
             # this tag down to (but not including) the next "[Version " line.
             NOTES="$(awk -v ver="$VERSION" '
@@ -81,7 +81,7 @@ jobs:
                 next
               }
               found { print }
-            ' CHANGELOG.txt)"
+            ' CHANGELOG.md)"
           else
             NOTES=""
           fi
@@ -91,7 +91,7 @@ jobs:
           # version string than the tag, or hasn't been written yet).
           NOTES="$(printf '%s\n' "$NOTES" | sed -e '/./,$!d' -e ':a' -e '/^\n*$/{$d;N;ba' -e '}')"
           if [ -z "$NOTES" ]; then
-            NOTES="No matching section found in CHANGELOG.txt for \`$RAW_TAG\` - see the file for full history, or edit this release's notes by hand."
+            NOTES="No matching section found in CHANGELOG.md for \`$RAW_TAG\` - see the file for full history, or edit this release's notes by hand."
           fi
 
           # Multiline strings need GITHUB_OUTPUT's heredoc form.

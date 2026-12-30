@@ -1,0 +1,16 @@
+name: Publish to Winget
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Update Winget package
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: homaaio.HomRec
+          installers-regex: '^homrec-setup-win64-.*\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

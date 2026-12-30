@@ -1,0 +1,64 @@
+name: Add mirror link
+
+# Actions > Add mirror link > Run workflow.
+# Appends "mirror: <file> <url>" to the release description; the website reads it
+# from there (docs/releases.js), so adding a mirror needs no commit.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v3.1.7"
+        required: true
+      file:
+        description: "File name exactly as attached to the release"
+        required: true
+      url:
+        description: "Mirror link (https)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: add-mirror
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Append the mirror to the release description
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          FILE: ${{ inputs.file }}
+          URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+
+          # Keep in step with MIRROR_HOSTS in docs/releases.js.
+          HOSTS='drive\.google\.com|mega\.nz|www\.mediafire\.com|disk\.yandex\.ru|disk\.yandex\.com|yadi\.sk|cloud\.mail\.ru|www\.dropbox\.com|1drv\.ms|sourceforge\.net|pixeldrain\.com|gitflic\.ru'
+          if [[ ! "$URL" =~ ^https://($HOSTS)([/?#][^[:space:]\<\>]*)?$ ]]; then
+            echo "::error::Not an https link to an allowed host. Add the host to docs/releases.js and this workflow."
+            exit 1
+          fi
+
+          ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          if ! grep -Fxq -- "$FILE" <<<"$ASSETS"; then
+            echo "::error::Release $TAG has no file '$FILE'. It has:"
+            echo "$ASSETS"
+            exit 1
+          fi
+
+          gh release view "$TAG" --json body --jq '.body' | tr -d '\r' > notes.md
+          LINE="mirror: $FILE $URL"
+          if grep -Fxq -- "$LINE" notes.md; then
+            echo "This mirror is already listed."
+            exit 0
+          fi
+          # A blank line before the first mirror keeps it apart from the notes.
+          grep -q '^mirror: ' notes.md || echo >> notes.md
+          echo "$LINE" >> notes.md
+          gh release edit "$TAG" --notes-file notes.md
