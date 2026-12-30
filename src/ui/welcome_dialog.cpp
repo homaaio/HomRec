@@ -222,7 +222,7 @@ LRESULT CALLBACK WelcomeProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     SetPageVisibility(ctx, hwnd);
                     break;
                 case IDC_CHANGELOG:
-                    ShellExecuteW(hwnd, L"open", L"https://github.com/homaaio/HomRec/blob/main/CHANGELOG.txt",
+                    ShellExecuteW(hwnd, L"open", L"https://github.com/homaaio/HomRec/blob/main/CHANGELOG.md",
                                   nullptr, nullptr, SW_SHOWNORMAL);
                     break;
                 case IDC_GITHUB:

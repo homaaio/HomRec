@@ -81,7 +81,7 @@ public:
         auto *links = new wxBoxSizer(wxHORIZONTAL);
         links->Add(new wxHyperlinkCtrl(this, wxID_ANY, "GitHub", "https://github.com/homaaio/HomRec"), 0, wxRIGHT, 16);
         links->Add(new wxHyperlinkCtrl(this, wxID_ANY, "Website", "https://homaaio.github.io/HomREC/"), 0, wxRIGHT, 16);
-        links->Add(new wxHyperlinkCtrl(this, wxID_ANY, "Changelog", "https://github.com/homaaio/HomREC/blob/main/CHANGELOG.txt"));
+        links->Add(new wxHyperlinkCtrl(this, wxID_ANY, "Changelog", "https://github.com/homaaio/HomREC/blob/main/CHANGELOG.md"));
         root->Add(links, 0, wxALIGN_CENTRE_HORIZONTAL | wxTOP, 14);
 
         auto *close = new ColorButton(this, wxID_OK, "Close");
