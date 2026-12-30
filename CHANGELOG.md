@@ -1,5 +1,19 @@
 welcome to changelog :D
 
+[Version 3.1.8] - 2027-01-04
+
+### Changed
+
+- **The `.mp4` copy of "mp4 + mkv" recordings no longer uses `+faststart`**, so ffmpeg writes it once instead of
+  twice. Offline test (ffmpeg 6.1.1, Linux, ext4, 363 MB mkv, 5 runs each, fsync included): bytes written
+  727 -> 363 MB, median time 626 -> 536 ms. Windows 11, SSD, 325 MB mp4, 2 warm runs each: 367-370 ms with faststart,
+  268-311 ms without. The index (`moov`) is now at the end of the
+  file, which matters for a web server that cannot serve byte ranges.
+
+### Fixed
+- **Writer state is logged when a segment's pipe is not closed in time:** queued frame count and whether the writer
+  thread has exited.
+
 [Version 3.1.7] - 2026-12-29
 
 ### Changed
