@@ -1,7 +1,0 @@
-{
-  "id": "changelog",
-  "name": "Changelog",
-  "version": "1.0",
-  "entry": "main.lua",
-  "permissions": { "network": false, "filesystem": false, "store": true }
-}
