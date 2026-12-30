@@ -23,7 +23,7 @@ if ! command -v cmake >/dev/null 2>&1; then
 fi
 
 cmake -S "$ROOT" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
-cmake --build "$BUILD_DIR" --parallel
+cmake --build "$BUILD_DIR" --parallel "$(nproc)"
 
 if [ "${1:-}" = "--test" ]; then
     ctest --test-dir "$BUILD_DIR" --output-on-failure

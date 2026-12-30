@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <sys/stat.h>
+#include <wx/dcbuffer.h>
 #include <wx/dir.h>
 #include <wx/display.h>
 #include <wx/filedlg.h>
@@ -195,6 +196,9 @@ MainFrame::MainFrame()
     Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnClose, this);
     Bind(wxEVT_BUTTON, &MainFrame::OnStartClicked, this, ID_START_BTN);
     Bind(wxEVT_BUTTON, &MainFrame::OnPauseClicked, this, ID_PAUSE_BTN);
+    rec_timer_.SetOwner(this);
+    Bind(wxEVT_TIMER, &MainFrame::OnRecTimer, this, rec_timer_.GetId());
+    BindHotkeys();
 
     if (state_.first_launch) {
         // After the window is up, so the wizard has something to sit on.
@@ -203,6 +207,7 @@ MainFrame::MainFrame()
 }
 
 MainFrame::~MainFrame() {
+    hotkeys_.reset();      // joins the hotkey thread before anything it calls into goes away
     dock_ready_ = false;   // nothing may touch the (about to be uninitialised) AUI manager after this
     aui_.UnInit();         // must happen before dock_host_ and the panes are destroyed
 }
@@ -234,6 +239,10 @@ void MainFrame::PersistSettings() {
 }
 
 void MainFrame::OnClose(wxCloseEvent &evt) {
+    // Let ffmpeg finish the file before the program exits (Poll() gives up after 15 s at most).
+    rec_timer_.Stop();
+    rec_.Stop();
+    for (bool ok = false; rec_.IsActive() && !rec_.Poll(&ok);) wxMilliSleep(50);
     PersistSettings();
     hr::log::info("HomRec closed");
     evt.Skip();   // the default handler destroys the window
@@ -462,7 +471,7 @@ void MainFrame::ApplyThemeColours() {
     label(made_by_lbl_, textSecondary, surface);
     label(version_bar_lbl_, textSecondary, surface);
 
-    if (start_btn_) start_btn_->SetColours(FromColorref(theme_.success), bg);
+    if (start_btn_) ShowRecordingButton();
     if (pause_btn_) pause_btn_->SetColours(FromColorref(theme_.warning), bg);
     if (bottom_dot_) bottom_dot_->SetColor(textSecondary);
     if (dock_ready_) ApplyDockArtColours();
@@ -482,7 +491,7 @@ void MainFrame::ApplyLanguageText() {
         aui_.Update();
     }
 
-    if (start_btn_) start_btn_->SetLabelText2(U(lang_.Get("start")));
+    if (start_btn_) ShowRecordingButton();
     if (pause_btn_) pause_btn_->SetLabelText2(U(lang_.Get("pause")));
     if (section_time_lbl_) section_time_lbl_->SetLabel(U(lang_.Get("time")));
     if (section_stats_lbl_) section_stats_lbl_->SetLabel(U(lang_.Get("stats")));
@@ -692,8 +701,72 @@ void MainFrame::ResetDockLayout() {
 // actions
 // ===========================================================================
 
-void MainFrame::OnStartClicked(wxCommandEvent &) { ShowUnavailable(this, "Recording"); }
-void MainFrame::OnPauseClicked(wxCommandEvent &) { ShowUnavailable(this, "Recording"); }
+void MainFrame::OnStartClicked(wxCommandEvent &) { ToggleRecording(); }
+void MainFrame::OnPauseClicked(wxCommandEvent &) { ShowUnavailable(this, "Pause"); }
+
+void MainFrame::ShowRecordingButton() {
+    start_btn_->SetLabelText2(U(lang_.Get(rec_.IsActive() ? "stop" : "start")));
+    start_btn_->SetColours(FromColorref(rec_.IsActive() ? theme_.error : theme_.success), FromColorref(theme_.bg));
+}
+
+void MainFrame::ToggleRecording() {
+    if (rec_.IsActive()) {
+        if (rec_.IsStopping()) return;
+        rec_.Stop();
+        SetStatusState("Saving...", theme_.warning);
+        return;
+    }
+    std::wstring err;
+    if (!rec_.Start(err)) {
+        wxMessageBox(wxString(err), "HomRec", wxOK | wxICON_WARNING, this);
+        return;
+    }
+    hr::log::info("Recording started (x11grab, video only)");
+    time_lbl_->SetLabel("00:00:00");
+    ShowRecordingButton();
+    SetStatusState(U(lang_.Get("recording")) + " (no sound yet)", theme_.error);
+    rec_timer_.Start(200);
+}
+
+void MainFrame::OnRecTimer(wxTimerEvent &) {
+    bool ok = false;
+    if (!rec_.Poll(&ok)) {
+        if (!rec_.IsStopping()) {
+            const int s = (int)rec_.ElapsedSec();
+            time_lbl_->SetLabel(wxString::Format("%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60));
+        }
+        return;
+    }
+    rec_timer_.Stop();
+    ShowRecordingButton();
+    const wxString path = U(rec_.OutputPath());
+    if (ok) {
+        SetStatusState("Saved " + path, theme_.success);
+        hr::log::info("Recording saved");
+    } else {
+        SetStatusState("Recording failed", theme_.error);
+        hr::log::error("Recording failed, see ffmpeg_x11grab.log");
+        wxMessageBox("Recording failed. See ffmpeg_x11grab.log in\n" + U(hr::platform::LogDir()),
+                     "HomRec", wxOK | wxICON_ERROR, this);
+    }
+}
+
+void MainFrame::BindHotkeys() {
+    hotkeys_.reset();
+    std::string why;
+    hotkeys_ = hr::platform::CreateHotkeyService(hr::platform::DetectDisplayServer(), &why);
+    if (!hotkeys_ || !hotkeys_->Register(1, state_.hotkey_start_stop, &why)) {
+        hr::log::warn("Start/Stop hotkey not available: " + why);
+        hotkeys_.reset();
+        return;
+    }
+    // Runs on the hotkey thread: only queue the work for the UI thread.
+    hotkeys_->SetCallback([](void *self, int) {
+        auto *f = static_cast<MainFrame *>(self);
+        f->CallAfter([f]() { f->ToggleRecording(); });
+    }, this);
+    if (!hotkeys_->Start()) hotkeys_.reset();
+}
 
 void MainFrame::OpenFolder(const std::string &path, const wxString &what) {
     hr::platform::EnsureDir(path);
@@ -726,6 +799,7 @@ void MainFrame::AfterSettingsChanged() {
     HrWgcLog::SetEnabled(state_.wgc_logging_enabled);
     ApplyThemeColours();
     ApplyLanguageText();
+    BindHotkeys();
     ApplyUiLock();
     SetPaneShown("audio", state_.show_audio_panel, false);
     SetPaneShown("overlays", state_.show_overlays_panel, false);

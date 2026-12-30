@@ -150,7 +150,7 @@ private:
         std::string rest;
         std::getline(ss, rest);
         rest = Trim(rest);
-        const std::string lc = Lower(cmd);
+        const std::string lc = ::Lower(cmd);
 
         if (lc == "help" || lc == "?")      return Help();
         if (lc == "clear" || lc == "cls")   { out_->Clear(); return; }
@@ -246,10 +246,10 @@ private:
     }
 
     void Vars(const std::string &filter) {
-        const std::string f = Lower(filter);
+        const std::string f = ::Lower(filter);
         int n = 0;
         for (const auto &d : HrSettingsRegistry::All()) {
-            if (!f.empty() && Lower(d.key).find(f) == std::string::npos) continue;
+            if (!f.empty() && ::Lower(d.key).find(f) == std::string::npos) continue;
             Print(d.key + (d.sensitive ? "   (sensitive)" : ""));
             ++n;
         }
