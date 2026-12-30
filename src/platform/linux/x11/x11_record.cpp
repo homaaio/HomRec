@@ -20,8 +20,9 @@ std::vector<std::string> BuildX11GrabArgs(const X11RecordOptions &o) {
     a.push_back("-i");
     a.push_back(input);
     // yuv420p needs even dimensions; cut an odd last row / column instead of failing to start.
-    a.insert(a.end(), {"-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2",
-                       "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+    const std::string vf = o.scale.empty() ? "crop=trunc(iw/2)*2:trunc(ih/2)*2" : "scale=" + o.scale;
+    a.insert(a.end(), {"-vf", vf,
+                       "-c:v", "libx264", "-preset", o.preset, "-crf", std::to_string(o.crf), "-pix_fmt", "yuv420p",
                        "-y", o.output});
     return a;
 }

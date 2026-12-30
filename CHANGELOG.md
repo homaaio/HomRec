@@ -2,6 +2,20 @@ welcome to changelog :D
 
 [Version 3.1.8] - 2027-01-04
 
+### Added
+
+- **[Linux] Start / Stop in the `hr` window (X11 only, video only):** records the whole X screen through ffmpeg
+  `x11grab`. Uses the FPS, quality, encoder preset, resolution, cursor, output folder and format settings ("mp4 + mkv"
+  writes the `.mkv` only) and the Start/Stop hotkey. No sound, pause, preview, countdown or monitor choice yet.
+
+### Fixed
+
+- **[Linux] `hr` did not compile** (`console.cpp`: `Lower` resolved to `wxWindow::Lower`; `main_frame.cpp`: missing
+  `wx/dcbuffer.h`).
+- **[Linux] `scripts/linux/build.sh` started an unlimited number of compile jobs** and ran out of memory on a 1-core,
+  3 GB machine; it now uses `nproc`.
+- **[Linux] ffmpeg kept recording after `hr` or `homrec start` was killed;** it now gets SIGINT when the parent dies.
+
 ### Changed
 
 - **The `.mp4` copy of "mp4 + mkv" recordings no longer uses `+faststart`**, so ffmpeg writes it once instead of

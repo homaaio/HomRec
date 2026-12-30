@@ -15,7 +15,10 @@ struct X11RecordOptions {
     bool        draw_cursor = true;
     bool        region      = false;   // false = the whole X screen
     int         x = 0, y = 0, w = 0, h = 0;
-    std::string output;             // path of the .mp4
+    std::string output;             // path of the .mp4 / .mkv
+    std::string preset      = "veryfast";   // libx264 -preset
+    int         crf         = 23;           // libx264 -crf
+    std::string scale;                      // ffmpeg scale filter arguments, "" = screen size
 };
 
 // ffmpeg arguments (without the executable name) for the options above. Pure function.

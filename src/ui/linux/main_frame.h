@@ -2,18 +2,20 @@
 //
 // Same layout as the Windows window (ui/main_frame.h): Controls, Preview, Audio Mixer and Layers
 // panes in a wxAUI dock, menu bar, status bar. What needs a backend that is not there yet shows a
-// "not available yet" placeholder: recording (Start / Pause), the live preview, the audio mixer, the layers /
-// overlays panel, global hotkeys, the tray icon, plugins and update checks. Settings, presets,
+// "not available yet" placeholder: Pause, the live preview, the audio mixer, the layers /
+// overlays panel, the tray icon, plugins and update checks. Start / Stop (video only, X11), the Start/Stop hotkey, Settings, presets,
 // import / export, the console, the log, PC analytics, About and Welcome all work.
 #pragma once
 
 #include <wx/wx.h>
 #include <wx/aui/aui.h>
+#include <wx/timer.h>
 
 #include "../app_state.h"
 #include "../theme.h"
 #include "../language.h"
 #include "../themed_widgets.h"
+#include "../../platform/hotkey_backend.h"
 #include "recording_controller.h"
 
 class MainFrame : public wxFrame {
@@ -81,6 +83,10 @@ private:
     void OnMenu(wxCommandEvent &evt);
     void OnStartClicked(wxCommandEvent &);
     void OnPauseClicked(wxCommandEvent &);
+    void ToggleRecording();
+    void OnRecTimer(wxTimerEvent &);
+    void ShowRecordingButton();
+    void BindHotkeys();
     void OnClose(wxCloseEvent &evt);
     void OpenRecordingsFolder();
     void OpenFolder(const std::string &path, const wxString &what);
@@ -91,7 +97,9 @@ private:
     AppState state_;
     ThemeColors theme_;
     LanguageTable lang_;
-    RecordingController rec_;          // placeholder, see recording_controller.h
+    RecordingController rec_;          // see recording_controller.h
+    wxTimer rec_timer_;
+    std::unique_ptr<hr::platform::IHotkeyService> hotkeys_;
 
     // layout
     wxAuiManager aui_;

@@ -120,3 +120,19 @@ TEST_CASE("records a real (Xvfb) screen, odd size is cut to even") {
     std::remove(out.c_str());
     std::remove((out + ".txt").c_str());
 }
+
+TEST_CASE("x11grab args: preset, crf and scale from the settings") {
+    hr::platform::X11RecordOptions o;
+    o.preset = "ultrafast";
+    o.crf = 27;
+    o.scale = "1280:720";
+    const std::vector<std::string> a = hr::platform::BuildX11GrabArgs(o);
+    auto after = [&](const char *k) -> std::string {
+        for (size_t i = 0; i + 1 < a.size(); ++i)
+            if (a[i] == k) return a[i + 1];
+        return std::string();
+    };
+    CHECK(after("-preset") == "ultrafast");
+    CHECK(after("-crf") == "27");
+    CHECK(after("-vf") == "scale=1280:720");
+}
