@@ -199,6 +199,7 @@ int CmdStart(int argc, char **argv) {
     spec.exe         = FindFfmpeg();
     spec.args        = BuildX11GrabArgs(o);
     spec.stderr_path = log;
+    spec.stop_with_parent = true;
     if (!proc->Start(spec, &err)) {
         std::fprintf(stderr, "homrec: cannot start ffmpeg: %s\n", err.c_str());
         return 1;

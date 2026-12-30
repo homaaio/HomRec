@@ -25,6 +25,9 @@ struct SpawnSpec {
     bool                     pipe_stdout  = false;
     std::string              stderr_path;         // "" = discard, otherwise appended to this file
     bool                     low_priority = false;  // nice(10) / BELOW_NORMAL
+    // Linux: SIGINT the child if the parent dies (even by SIGKILL). Tied to the thread that calls
+    // Start(), so only set it when that thread lives as long as the process.
+    bool                     stop_with_parent = false;
 };
 
 class IChildProcess {

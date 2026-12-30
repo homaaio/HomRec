@@ -20,6 +20,7 @@
 
 #include <fcntl.h>
 #include <pthread.h>
+#include <sys/prctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -201,6 +202,7 @@ private:
     static void ChildMain(const SpawnSpec &spec, char *const *argv, const int *in_pipe,
                           const int *out_pipe, int err_fd) {
         setpgid(0, 0);
+        if (spec.stop_with_parent) prctl(PR_SET_PDEATHSIG, SIGINT);
 
         sigset_t none;
         sigemptyset(&none);
