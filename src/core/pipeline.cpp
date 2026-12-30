@@ -571,6 +571,10 @@ HR_EXPORT int hr_pl_end_recording_segment(void* handle, int timeout_ms) {
     bool done = pl->finish_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : 3000),
         [pl] { return pl->pending_close_done.load(std::memory_order_acquire); });
     if (!done) {
+        std::unique_lock<std::mutex> q(pl->pipe_queue_mtx, std::try_to_lock);
+        hr::log::warn("Pipeline: writer state: queued frames = " +
+                    (q.owns_lock() ? std::to_string(pl->pipe_queue.size()) : std::string("unknown (queue locked)")) +
+                    ", writer thread exited = " + (pl->writer_thread_done.load() ? "yes" : "no"));
         hr::log::warn("Pipeline: writer thread didn't close the previous recording's pipe in time "
                     "(it may be stuck writing) - the ffmpeg process for it likely won't finalize cleanly yet, "
                     "still waiting for it in the background.");
