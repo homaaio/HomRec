@@ -431,6 +431,7 @@ LONG ConsoleWindow::EndPos() {
 }
 
 void ConsoleWindow::ReplaceRange(LONG from, LONG to, const std::wstring &text, COLORREF color) {
+    SendMessageW(output_, EM_HIDESELECTION, TRUE, 0);   // keeps the replaced range from flashing as selected
     SendMessageW(output_, EM_SETSEL, (WPARAM)from, (LPARAM)to);
     if (rich_edit_) {
         CHARFORMAT2W cf{};
@@ -440,6 +441,7 @@ void ConsoleWindow::ReplaceRange(LONG from, LONG to, const std::wstring &text, C
         SendMessageW(output_, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     }
     SendMessageW(output_, EM_REPLACESEL, FALSE, (LPARAM)text.c_str());
+    SendMessageW(output_, EM_HIDESELECTION, FALSE, 0);
 }
 
 void ConsoleWindow::ShowPrompt() {
