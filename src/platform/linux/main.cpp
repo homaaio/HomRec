@@ -44,6 +44,8 @@ void PrintUsage() {
         "      --seconds N        stop by itself after N seconds\n"
         "      --region X,Y,WxH   record only this rectangle of the screen\n"
         "      --no-cursor        leave the mouse pointer out\n"
+        "      --mic              record the microphone instead of desktop audio\n"
+        "      --no-audio         record no sound\n"
         "  homrec help          This text\n"
         "\n"
         "Plan and status: plan-linux.md");
@@ -73,9 +75,8 @@ int CmdDoctor() {
     const CaptureCaps cc = QueryCaptureCaps(s.display_server);
     std::printf("  screen capture : %s%s%s\n", YesNo(cc.available),
                 cc.available ? " - " : "  ", cc.available ? cc.backend_name.c_str() : cc.unavailable_reason.c_str());
-    const AudioCaps ac = QueryAudioCaps();
-    std::printf("  audio capture  : %s%s%s\n", YesNo(ac.available),
-                ac.available ? " - " : "  ", ac.available ? ac.backend_name.c_str() : ac.unavailable_reason.c_str());
+    const PulseSource snd = FindPulseSource(ff, "", true, true);
+    std::printf("  audio capture  : %s - %s\n", YesNo(!snd.name.empty()), snd.note.c_str());
     std::string why;
     auto ws = CreateWindowService(s.display_server, &why);
     std::printf("  window list    : %s%s%s\n", YesNo(ws != nullptr), ws ? "" : "  ", ws ? "" : why.c_str());
@@ -115,6 +116,8 @@ struct StartArgs {
     int  fps     = 30;
     int  seconds = 0;     // 0 = until Ctrl+C
     bool cursor  = true;
+    bool audio   = true;
+    bool mic     = false;
     bool region  = false;
     int  x = 0, y = 0, w = 0, h = 0;
 };
@@ -145,6 +148,10 @@ bool ParseStartArgs(int argc, char **argv, StartArgs *a, std::string *err) {
             a->region = true;
         } else if (k == "--no-cursor") {
             a->cursor = false;
+        } else if (k == "--no-audio") {
+            a->audio = false;
+        } else if (k == "--mic") {
+            a->mic = true;
         } else {
             *err = "unknown option '" + k + "'";
             return false;
@@ -184,6 +191,9 @@ int CmdStart(int argc, char **argv) {
         o.output = VideosDir() + "/HomRec_" + stamp + ".mp4";
     }
 
+    const PulseSource snd = FindPulseSource(FindFfmpeg(), "", a.audio, a.audio && !a.mic);
+    o.audio = snd.name;
+
     EnsureDir(LogDir());
     const std::string log = LogDir() + "/ffmpeg_x11grab.log";
 
@@ -206,17 +216,26 @@ int CmdStart(int argc, char **argv) {
     }
 
     std::printf("Recording %s at %d fps to %s\n", a.region ? "a region" : "the screen", a.fps, o.output.c_str());
+    std::printf("Sound: %s\n", a.audio ? snd.note.c_str() : "off (--no-audio)");
     std::printf(a.seconds > 0 ? "Stops by itself after %d s (Ctrl+C stops earlier)\n" : "Press Ctrl+C to stop and save\n",
                 a.seconds);
     std::fflush(stdout);
 
     const auto t0 = std::chrono::steady_clock::now();
+    auto capture_t0 = t0;       // --seconds counts from here: opening the sound source can take 2 s
+    bool capturing = false;
     bool asked_to_stop = false, killed = false;
     while (!proc->Wait(200)) {
         const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        if (g_stop || (a.seconds > 0 && el >= a.seconds)) {
-            struct stat probe;
-            if (stat(o.output.c_str(), &probe) != 0 && el < 5.0) continue;
+        struct stat probe;
+        // ffmpeg creates the file once its inputs are open (10 s: do not wait forever for that).
+        if (!capturing && (stat(o.output.c_str(), &probe) == 0 || el >= 10.0)) {
+            capturing = true;
+            capture_t0 = std::chrono::steady_clock::now();
+        }
+        const double rec = std::chrono::duration<double>(std::chrono::steady_clock::now() - capture_t0).count();
+        if (g_stop || (a.seconds > 0 && capturing && rec >= a.seconds)) {
+            if (!capturing && el < 5.0) continue;
             asked_to_stop = true;
             proc->RequestStop();           // ffmpeg finishes the MP4 (it has no index before that)
             break;
