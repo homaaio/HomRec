@@ -497,7 +497,7 @@ void MainFrame::ApplyLanguageText() {
     if (section_stats_lbl_) section_stats_lbl_->SetLabel(U(lang_.Get("stats")));
     if (preview_title_lbl_) preview_title_lbl_->SetLabel(U("\xE2\x97\x8F ") + U(lang_.Get("live_preview")));
     if (preview_note_lbl_) preview_note_lbl_->SetLabel("not available yet");
-    if (audio_lbl_) audio_lbl_->SetLabel(U(lang_.Get("audio_mixer")) + "\n\nnot available yet - comes with the audio backend");
+    if (audio_lbl_) audio_lbl_->SetLabel(U(lang_.Get("audio_mixer")) + "\n\nlevels and volume are not available yet");
     if (overlays_lbl_) overlays_lbl_->SetLabel(U(lang_.Get("layers_panel")) + "\n\nnot available yet - comes with overlays");
     if (made_by_lbl_) made_by_lbl_->SetLabel(U(lang_.Get("made_by")));
     SetStatusState(U(lang_.Get("ready")), theme_.text_secondary);
@@ -721,16 +721,21 @@ void MainFrame::ToggleRecording() {
         wxMessageBox(wxString(err), "HomRec", wxOK | wxICON_WARNING, this);
         return;
     }
-    hr::log::info("Recording started (x11grab, video only)");
+    hr::log::info("Recording started (x11grab, " + rec_.AudioNote() + ")");
     time_lbl_->SetLabel("00:00:00");
     ShowRecordingButton();
-    SetStatusState(U(lang_.Get("recording")) + " (no sound yet)", theme_.error);
+    SetStatusState("Starting...", theme_.warning);
+    shown_capturing_ = false;
     rec_timer_.Start(200);
 }
 
 void MainFrame::OnRecTimer(wxTimerEvent &) {
     bool ok = false;
     if (!rec_.Poll(&ok)) {
+        if (rec_.IsCapturing() && !shown_capturing_ && !rec_.IsStopping()) {
+            shown_capturing_ = true;
+            SetStatusState(U(lang_.Get("recording")) + " (" + U(rec_.AudioNote()) + ")", theme_.error);
+        }
         if (!rec_.IsStopping()) {
             const int s = (int)rec_.ElapsedSec();
             time_lbl_->SetLabel(wxString::Format("%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60));
