@@ -19,7 +19,21 @@ struct X11RecordOptions {
     std::string preset      = "veryfast";   // libx264 -preset
     int         crf         = 23;           // libx264 -crf
     std::string scale;                      // ffmpeg scale filter arguments, "" = screen size
+    std::string audio;                      // PulseAudio source name, "" = no sound
+    int         audio_rate     = 44100;
+    int         audio_channels = 2;
+    std::string audio_bitrate  = "192k";    // AAC
 };
+
+struct PulseSource {
+    std::string name;   // for X11RecordOptions::audio, "" = none
+    std::string note;   // for the user: what is recorded, or "no sound: <reason>"
+};
+
+// Picks the one source to record (desktop audio, else the microphone) from the sound server (PulseAudio, or PipeWire through pipewire-pulse).
+// wanted_mic "" or a name the server does not have = the default source.
+PulseSource FindPulseSource(const std::string &ffmpeg, const std::string &wanted_mic,
+                            bool want_mic, bool want_desktop);
 
 // ffmpeg arguments (without the executable name) for the options above. Pure function.
 std::vector<std::string> BuildX11GrabArgs(const X11RecordOptions &o);

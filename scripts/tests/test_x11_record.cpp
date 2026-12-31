@@ -136,3 +136,19 @@ TEST_CASE("x11grab args: preset, crf and scale from the settings") {
     CHECK(after("-crf") == "27");
     CHECK(after("-vf") == "scale=1280:720");
 }
+
+TEST_CASE("x11grab args: audio input") {
+    X11RecordOptions o;
+    o.display = ":0";
+    o.output  = "/tmp/x.mp4";
+    CHECK_FALSE(Has(BuildX11GrabArgs(o), "pulse"));
+
+    o.audio = "out.monitor";
+    const auto a = BuildX11GrabArgs(o);
+    CHECK(Pair(a, "-i", "out.monitor"));
+    CHECK(Pair(a, "-map", "0:a"));
+    CHECK(Pair(a, "-map", "1:v"));
+    CHECK(Pair(a, "-c:a", "aac"));
+    CHECK(Has(a, "-copyts"));
+    CHECK(a.back() == "/tmp/x.mp4");
+}

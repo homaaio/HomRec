@@ -99,6 +99,7 @@ private:
     LanguageTable lang_;
     RecordingController rec_;          // see recording_controller.h
     wxTimer rec_timer_;
+    bool shown_capturing_ = false;   // the status says "Recording" once ffmpeg captures
     std::unique_ptr<hr::platform::IHotkeyService> hotkeys_;
 
     // layout

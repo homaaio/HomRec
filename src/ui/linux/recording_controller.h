@@ -1,8 +1,8 @@
 // recording_controller.h - RecordingController on Linux.
 //
 // The Windows RecordingController (ui/recording_controller.h) drives DXGI / WASAPI / ffmpeg. Here
-// ffmpeg's x11grab does the capture and encoding (platform/linux/x11/x11_record.h): video only,
-// whole X screen. No sound, preview, pause or Test Recording yet (plan-linux.md, phases 2-5).
+// ffmpeg's x11grab does the capture and encoding (platform/linux/x11/x11_record.h),
+// whole X screen, sound through PulseAudio / pipewire-pulse. No preview, pause or Test Recording yet (plan-linux.md, phases 2-5).
 #pragma once
 
 #include "../app_state.h"
@@ -29,8 +29,11 @@ public:
     bool IsActive() const { return proc_ != nullptr; }
     bool IsStopping() const { return stop_wanted_; }
     const std::string &OutputPath() const { return out_; }
+    const std::string &AudioNote() const { return audio_note_; }
+    // ffmpeg creates the file once its inputs are open; an idle sound server can take 2 s.
+    bool IsCapturing() const { return capturing_; }
     double ElapsedSec() const {
-        return std::chrono::duration<double>(Clock::now() - t0_).count();
+        return capturing_ ? std::chrono::duration<double>(Clock::now() - t0_).count() : 0.0;
     }
 
     bool Start(std::wstring &error_out) {
@@ -72,6 +75,14 @@ public:
         for (int n = 2; ::stat(o.output.c_str(), &st) == 0; ++n)   // two recordings within one second
             o.output = base + "_" + std::to_string(n) + ext;
 
+        const hp::PulseSource snd = hp::FindPulseSource(hp::FindFfmpeg(), state_.mic_device_id,
+            !state_.audio_mic_removed, !state_.audio_sys_removed);
+        o.audio          = snd.name;
+        o.audio_rate     = state_.audio_sample_rate;
+        o.audio_channels = state_.audio_out_channels;
+        o.audio_bitrate  = state_.audio_aac_bitrate;
+        audio_note_      = snd.note;
+
         hp::EnsureDir(hp::LogDir());
         hp::SpawnSpec spec;
         spec.exe         = hp::FindFfmpeg();
@@ -83,8 +94,8 @@ public:
         if (!proc->Start(spec, &err)) { error_out = HrWide("Cannot start ffmpeg: " + err); return false; }
         proc_ = std::move(proc);
         out_ = o.output;
-        t0_ = Clock::now();
-        stop_wanted_ = stop_sent_ = false;
+        spawned_ = Clock::now();
+        capturing_ = stop_wanted_ = stop_sent_ = false;
         return true;
     }
 
@@ -96,9 +107,10 @@ public:
     bool Poll(bool *ok) {
         if (!IsActive()) return false;
         struct stat st;
+        if (!capturing_ && ::stat(out_.c_str(), &st) == 0) { capturing_ = true; t0_ = Clock::now(); }
         if (stop_wanted_ && !stop_sent_ &&
             // ffmpeg must have installed its signal handler; the output file shows that it has.
-            (::stat(out_.c_str(), &st) == 0 || ElapsedSec() >= 5.0)) {
+            (capturing_ || Clock::now() - spawned_ >= std::chrono::seconds(5))) {
             proc_->RequestStop();
             stop_sent_ = true;
             stop_at_ = Clock::now();
@@ -139,7 +151,7 @@ private:
 
     AppState &state_;
     std::unique_ptr<hr::platform::IChildProcess> proc_;
-    std::string out_;
-    Clock::time_point t0_, stop_at_;
-    bool stop_wanted_ = false, stop_sent_ = false;
+    std::string out_, audio_note_;
+    Clock::time_point spawned_, t0_, stop_at_;
+    bool capturing_ = false, stop_wanted_ = false, stop_sent_ = false;
 };

@@ -4,9 +4,13 @@ welcome to changelog :D
 
 ### Added
 
-- **[Linux] Start / Stop in the `hr` window (X11 only, video only):** records the whole X screen through ffmpeg
+- **[Linux] Sound in recordings (`hr` and `homrec start`):** one source through ffmpeg's PulseAudio input (PipeWire
+  through `pipewire-pulse`): desktop audio, or the microphone when desktop audio is off or missing. `homrec start` has
+  `--mic` and `--no-audio`. Mic and desktop are not mixed yet. An idle sound server can delay the start of the capture
+  by up to 2 s; the `hr` clock and `--seconds` count from the real start, and `hr` shows "Starting..." until then.
+- **[Linux] Start / Stop in the `hr` window (X11 only):** records the whole X screen through ffmpeg
   `x11grab`. Uses the FPS, quality, encoder preset, resolution, cursor, output folder and format settings ("mp4 + mkv"
-  writes the `.mkv` only) and the Start/Stop hotkey. No sound, pause, preview, countdown or monitor choice yet.
+  writes the `.mkv` only) and the Start/Stop hotkey. No pause, preview, countdown or monitor choice yet.
 
 ### Fixed
 
